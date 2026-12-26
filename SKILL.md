@@ -1,158 +1,126 @@
 ---
 name: mwp
-description: Arma el scaffolding de contexto por capas para un proyecto nuevo (Workspace Context Framework — 5 capas, etapas research/lab/validation con gate de validación). Úsalo cuando el usuario invoque /mwp <nombre-proyecto> [descripción breve], o pida explícitamente "arma el mwp para X" / "scaffoldea un proyecto nuevo con contexto".
+description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve. Use when the user invokes /mwp <project-name> [description], asks to scaffold or set up a new project with context, "arma el mwp para X", or asks to add a module, approve a contract, validate, promote or resume in a folder containing mwp.json.
 ---
 
-# MWP — Workspace Context Framework
+# MWP: project workspace
 
-Crea, para un proyecto nuevo, una estructura de contexto persistente de 5 capas (identidad → routing → contexto de etapa → material de referencia → artefactos de trabajo) con un pipeline de etapas explícito (research → lab → validation → output), en vez de depender solo del historial de chat. Estructura fija — no condicional — documentada en detalle en `references/framework.md` (léelo antes de scaffoldear si necesitas el árbol completo o los contratos textuales).
+A project's folders are its memory. Any model, in any session, should be able to read them and continue in the same direction. `stages/00_idea/` is the shared understanding between the user and the model: build it first, together. All other work follows from it.
 
-Principio central: el filesystem es el estado, con contratos explícitos de input/proceso/output en cada `context.md`, y un gate de validación obligatorio antes de que cualquier artefacto llegue a `30_output/`.
+A throwaway one-off task doesn't need this. Say so and just do the task.
 
-## Regla de revisión operativa
+## Commands
 
-Al invocarse, recorre carpeta por carpeta en modo peer-review con el usuario hasta llegar a un entendimiento acordado del intent del proyecto y del contenido de cada archivo, **especialmente** los contratos iniciales de `00_meta/` (son la constitución del proyecto — reglas inmutables, read-only para el LLM una vez cerradas). No generes contenido de `00_meta/` sin validarlo con el usuario primero.
+The script is `scripts/mwp.py` in this skill, and each project gets its own copy at the root. On this machine run it with `C:\Python314\python.exe`.
 
-## Pasos al invocarse
+| Command | Does |
+|---|---|
+| `init <dir> --name "<name>"` | Creates the first folders. Skill copy only |
+| `add <module>` | Adds `dictionary`, `standards`, `security-baseline` or `security-elevated`. Skill copy only |
+| `status` | Prints the resume brief |
+| `contracts` | Checks every contract and writes `contract_report.json` |
+| `request <document...>` or `request all` | Checks documents and marks them as awaiting approval |
+| `unlock` | Creates research, lab, validation and output once the idea is approved |
+| `validate <feature>` | Checks contracts, then policy, data and tests |
+| `promote <feature>` | Archives the current output and installs the tested version |
+| `approve` | Yes/no prompt for the user in their own terminal. Never run it yourself |
 
-### 1. Resolver nombre y descripción
+Commands find the project from the current folder. Use `--project <dir>` before the command to run from elsewhere.
 
-- `$1` = nombre del proyecto (requerido). Si falta, pregúntalo.
-- `$2...` = descripción breve (opcional). Si falta, pregunta en una línea de qué trata el proyecto — la necesitas para redactar `product_requirement.md` y `system_architecture.md` en el paso 4.
-
-### 2. Resolver directorio destino
-
-- Si ya estás dentro de una carpeta que corresponde al proyecto (existe, coincide con el nombre, está vacía o casi vacía), scaffoldea ahí mismo como `workspace/` implícito (la carpeta del proyecto ES `workspace/`).
-- Si no, crea una carpeta nueva con el nombre en kebab-case en el directorio actual.
-- Si el directorio destino ya tiene archivos que el scaffold pisaría (`instructions.md`, `context.md`, `stages/`), avisa y pide confirmación antes de sobrescribir. Nunca sobrescribas silenciosamente.
-
-### 3. Crear estructura completa
-
-La estructura es **fija**, no condicional — se crea siempre completa, sin importar tamaño o tipo de proyecto:
+## Structure
 
 ```
-<proyecto>/                  (= workspace/)
-├── instructions.md
-├── context.md
+<project>/
+├── AGENTS.md, CLAUDE.md      identity and how to resume (CLAUDE.md imports AGENTS.md)
+├── context.md                current phase, decisions, next steps
+├── mwp.json                  tests, security level, triggers
+├── mwp.py                    the checker
 └── stages/
-    ├── 00_meta/
-    │   ├── context.md
-    │   ├── product_requirement.md
-    │   ├── system_architecture.md
-    │   ├── domain_dictionary.md
-    │   └── coding_standards.md
-    ├── 10_context/
-    │   ├── context.md
-    │   ├── session_log.md
-    │   ├── todo.md
-    │   └── raw_inputs/
+    ├── 00_idea/              shared understanding, approved first
+    ├── 10_context/           session_log.md, todo.md, raw_inputs/
     ├── 20_stages/
-    │   ├── context.md
-    │   ├── 21_research/
-    │   │   ├── context.md
-    │   │   ├── references/
-    │   │   └── outputs/
-    │   ├── 22_lab/
-    │   │   ├── context.md
-    │   │   ├── prompt_testing.md
-    │   │   └── refactoring_notes.md
-    │   └── 23_validation/
-    │       ├── context.md
-    │       ├── validation_rules.md
-    │       ├── validation_report.json
-    │       ├── references/
-    │       │   ├── tests/
-    │       │   └── contracts/
-    │       ├── failed_artifacts/
-    │       └── passed_artifacts/
-    ├── 30_output/
-    │   ├── context.md
-    │   ├── src/
-    │   ├── dist/
-    │   ├── documentation.md
-    │   └── pull_request_template.md
-    └── 90_archive/
-        ├── v0.1_legacy/
-        └── old_session_logs/
+    │   ├── 21_research/      references/ (source material), outputs/ (findings)
+    │   ├── 22_lab/<feature>/ one folder per feature
+    │   └── 23_validation/    1_contracts/, 2_tests/
+    ├── 30_output/            latest approved working version
+    └── 90_archive/           previous approved versions
 ```
 
-### 4. Redactar `instructions.md` (raíz)
+Every project has all of these stages. What scales is the content: a small project may have one page of research and one feature.
 
-Responde **"¿dónde estoy?"**: persona, comandos del sistema, mapa de routing del workspace. Objetivo ~800 tokens, siempre cargado. Plantilla:
+## Creating a project
 
-```markdown
-# <Nombre del proyecto> — Instructions
+1. **Name and place.** Get the name, and a one-line description if it's missing. Confirm the target folder. `init` refuses to overwrite existing files.
+2. **Run `init`.** Save any brief, notes or messages the user supplies in `stages/10_context/raw_inputs/`, word for word, so contracts can quote them.
+3. **Build the idea with the user.** See below. This is the most important step.
+4. **Run `unlock`** once every document is approved. Complete `validation_rules.md` with the user, then request approval of the new stage contracts.
 
-## Persona
-<rol que asume el LLM en este proyecto>
+## Building the idea
 
-## Comandos del sistema
-<comandos relevantes: build, test, lint, run — lo mínimo operativo>
+Work through `product_requirement.md`, then `system_architecture.md`, then security, then any optional document.
 
-## Mapa de routing
-- `stages/00_meta/` — constitución del proyecto (read-only)
-- `stages/10_context/` — memoria de sesión actual
-- `stages/20_stages/` — pipeline: 21_research → 22_lab → 23_validation
-- `stages/30_output/` — entregables aprobados
-- `stages/90_archive/` — material histórico inactivo
+- Ask **one question at a time**, and give every section the same depth. Finish one document before starting the next.
+- Restate what you understood and let the user correct it before you write it down.
+- Always cover what is **out of scope**.
+- Choose the security level with the user, using `references/security.md`.
+- Add a dictionary when terms are ambiguous, and coding standards when rules go beyond the linter.
+- Put unknowns in Open questions. Never fill a gap with a guess, even a likely one.
+- Fill in `mwp.json` and the marked parts of `AGENTS.md`.
 
-Antes de trabajar, lee `context.md` para saber en qué fase está el proyecto.
+### Statement format
+
+Every statement in these documents needs an ID and a source:
+
+```
+- [REQ-004] Reports export to CSV
+  - source: stages/10_context/raw_inputs/brief.md "exports must be CSV"
+- [REQ-005] Reports are generated weekly
+  - source: user
 ```
 
-### 5. Redactar `context.md` (raíz)
+- A quote must appear exactly in the file, be at least 12 characters long, and come from `raw_inputs/` or `21_research/references/`. Later documents may also quote `product_requirement.md`, and other optional documents may quote `system_architecture.md`.
+- `source: user` means the user told you this directly. It is listed separately when you request approval.
+- Your own research findings in `outputs/` can't be a source. Cite the reference behind them, or confirm the point with the user.
+- Headings, statements and their indented details are the only content allowed. Other prose fails the check because nothing traces it.
 
-Responde **"¿a dónde voy?"**: traffic controller que resume el proyecto y la fase primaria actual. Plantilla:
+## Approvals
 
-```markdown
-# <Nombre del proyecto> — Context
+1. Show the user the document, and point out the `source: user` items and deferred questions.
+2. Run `request <document>` and ask the user to reply **`approve`**. When several are waiting, that approves everything requested in this session; `approve <document>` and `approve all` also work.
+3. A hook records the approval from the user's own message. Check the confirmation before continuing.
 
-## Resumen
-<1-3 frases: qué es este proyecto y por qué existe>
+Only an explicit reply counts. If the user says "looks good" or "approve, but change X", nothing is recorded: make the change if there is one, request again, and ask for a clear answer. Never write to `approvals.json`, and never describe something as approved or closed before the script confirms it.
 
-## Fase actual
-<cuál de 21_research / 22_lab / 23_validation / 30_output está activa>
+Outside Claude Code there is no hook, so the user runs `python mwp.py approve` in a terminal.
 
-## Decisiones cerradas
-<lista con fecha; cada una apunta al detalle en el context.md de la etapa correspondiente>
-- YYYY-MM-DD: <decisión> — detalle en `stages/<etapa>/context.md`
+Any edit voids a document's approval. Say so when you propose one.
 
-## Próximos pasos
-<qué sigue>
-```
+## Research, lab, validation, output
 
-### 6. Redactar `00_meta/` (constitución — validar con el usuario antes de cerrar)
+- **Research:** save source material in `references/` and findings in `outputs/`. If a finding challenges the idea, propose a change to `00_idea/`.
+- **Lab:** each feature folder holds only new or changed files, using the same paths they will have in `30_output/`. Keep notes in `_notes/`, which is never promoted. List paths to remove in `.mwp-delete`, one per line.
+- **Validation:** `mwp.json` must define at least one real check:
+  - `test_commands`: lists of arguments, run in a temporary build of the output plus the feature. `{python}` is the interpreter and `{tests}` is the `2_tests/tests/` folder.
+  - `data_contracts`: `{"data": "<path in output>", "schema": "<file in 1_contracts/schemas/>"}`
+  - `required_files`: paths that must exist in the output
+- **Output:** a passing `validate` marks its report as awaiting approval. The user's `approve` authorizes that exact tested version, and then `promote` installs it.
 
-- `context.md`: contrato — cómo esta etapa informa a todas las demás (inputs: ninguno, es la fuente; process: definición; outputs: leído por todas las demás etapas).
-- `product_requirement.md`: fuente de verdad de features, personas de usuario y alcance del proyecto.
-- `system_architecture.md`: stack técnico, diagramas de flujo de datos, límites del sistema.
-- `domain_dictionary.md`: glosario de términos de negocio para consistencia de nombres.
-- `coding_standards.md`: reglas de manejo de errores, linting, convenciones de nombres, estructura de archivos.
+If validation fails, fix the cause in the lab and validate again. Never weaken a test or rule to make it pass without the user's agreement.
 
-Redacta un primer borrador de estos 5 archivos según la descripción del proyecto (paso 1) y revísalos con el usuario uno por uno antes de darlos por cerrados — son reglas inmutables una vez aceptadas.
+JSON Schema support is limited to `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `minItems` and `maxItems`, plus `$schema`, `$id`, `title` and `description`. Any other keyword fails.
 
-### 7. Crear `10_context/`, `20_stages/` y `30_output/`
+## Keeping the idea current
 
-- `10_context/context.md`: contrato de gestión de estado de sesión. `session_log.md` y `todo.md` se crean vacíos con un encabezado. `raw_inputs/` vacía.
-- `20_stages/context.md`: contrato de routing entre research, lab y validation.
-- `20_stages/21_research/context.md`: contrato de la etapa de investigación (inputs desde `references/`, outputs hacia `outputs/`).
-- `20_stages/22_lab/context.md`: contrato de la etapa de experimentación (código exploratorio, no de producción).
-- `20_stages/23_validation/context.md`: contrato del gate de calidad. Crea también `validation_rules.md` con un placeholder de reglas a definir con el usuario, y deja explícitas las 4 reglas de enforcement:
-  1. Ningún artefacto pasa a `30_output/` sin un `validation_report.json` en passing.
-  2. Los artefactos que fallan se corrigen en etapas previas y se revalidan.
-  3. Los hallazgos de validación deben incluir la razón exacta a nivel de archivo.
-  4. Los tests y validaciones de contrato deben ser siempre determinísticos.
-- `30_output/context.md`: contrato de empaquetado y handoff — solo artefactos validados y aprobados.
+The idea changes as the project does. When the user sets or changes scope, architecture, terms, standards or security, even in passing, name the document that should hold it and propose the edit. Hooks remind you, but don't wait for them. If a reminder doesn't apply, say why in one sentence.
 
-### 8. Crear `90_archive/`
+After `00_idea/` changes, lab work can continue, but validation and promotion wait for the new approval.
 
-Vacía al inicio (`v0.1_legacy/`, `old_session_logs/`), sin contenido — es destino, no origen.
+## Resuming and ending a session
 
-### 9. Confirmar al usuario
+- **Start:** follow "Resume here" in the project's `AGENTS.md`. State the direction and next step before you work.
+- **When a decision is made:** add a dated line to `context.md` that points to the document with the detail.
+- **End:** add an entry at the top of `session_log.md` as `## YYYY-MM-DD: title`, with what was done, what failed, what was decided and what's next. Update the phase and next steps in `context.md`.
 
-Reporta el árbol completo creado y en qué fase (`21_research` por defecto, salvo que el usuario indique otra) queda `context.md` raíz. Si algún archivo de `00_meta/` quedó sin cerrar por falta de información, dilo explícitamente en vez de inventar contenido.
+## What the checks can't do
 
-## Actualización durante el trabajo
-
-- Al cerrar una decisión: agregar entrada fechada en `context.md` raíz (resultado) y en el `context.md` de la etapa correspondiente (razonamiento, alternativas descartadas) — nunca reescribir el archivo entero.
-- Al mover un artefacto de `22_lab/` a `23_validation/`: correr las reglas de `validation_rules.md`, escribir `validation_report.json`, y mover a `passed_artifacts/` o `failed_artifacts/` según resultado.
-- Solo lo que está en `passed_artifacts/` es candidato a promoverse a `30_output/`.
+Tell the user when it matters: the script proves a quote exists, not that it supports the statement. Stage contracts are checked for format and approval, not for sources. The approval log protects against model mistakes, not deliberate forgery. The hooks match shell commands by text, so they can miss an unusual one.

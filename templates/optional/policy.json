@@ -1,0 +1,5 @@
+{
+  "forbidden_files": [".env", "*.pem", "*.key"],
+  "secret_patterns": [],
+  "required_files": []
+}

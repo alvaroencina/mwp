@@ -1,0 +1,48 @@
+# {{NAME}}
+
+<!-- Two or three sentences: what this project is, and the role the model takes in it. -->
+
+## Resume here
+
+Do this at the start of every session, whatever model or tool you are:
+
+1. Run `python mwp.py status`. It is read-only, and reports the phase, approvals, open questions and next step.
+2. Read `context.md`, then every document in `stages/00_idea/`. That folder is the shared understanding with the user, and it drives all other work.
+3. Read the `context.md` of the stage you are about to work in.
+4. Tell the user the project's direction and next step in your own words. Flag anything that conflicts with `stages/00_idea/` before continuing.
+
+## Commands
+
+<!-- Build, test, lint and run commands. Only the ones that exist. -->
+
+Optional: if the `uso-tokens` skill is available, use it with `--project .` when the user asks about usage. It is informational and never affects a contract, approval or validation.
+
+## Map
+
+| Path | Holds |
+|---|---|
+| `context.md` | Current phase, dated decisions, next steps |
+| `mwp.json` | Test commands, security level, triggers |
+| `stages/00_idea/` | What we agreed to build |
+| `stages/10_context/` | Session log, to-dos, raw inputs from the user |
+| `stages/20_stages/` | Research, then lab, then validation |
+| `stages/30_output/` | Latest approved working version |
+| `stages/90_archive/` | Previous approved versions |
+
+## Which document owns what
+
+| If the user sets or changes... | Propose an edit to |
+|---|---|
+| Purpose, users, scope, success criteria, constraints | `stages/00_idea/product_requirement.md` |
+| Components, data flow, technology, boundaries | `stages/00_idea/system_architecture.md` |
+| Data sensitivity, access, secrets, threats | The security documents in `stages/00_idea/` |
+| The meaning of a term | `stages/00_idea/domain_dictionary.md` |
+| Code conventions | `stages/00_idea/coding_standards.md` |
+
+## Rules
+
+- Never infer a requirement. Quote its source, or ask the user.
+- Never treat something as approved unless the user said so explicitly. Only `mwp.py` writes `approvals.json`.
+- Never edit `stages/30_output/` or the reports by hand. Use `mwp.py validate` and `mwp.py promote`.
+- Editing an approved document voids its approval. Say so, and request approval again.
+- End each work session with an entry in `stages/10_context/session_log.md`.

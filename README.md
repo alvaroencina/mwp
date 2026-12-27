@@ -10,6 +10,35 @@ A [Claude Code](https://claude.com/claude-code) skill for project workspaces. Th
 
 It builds on the Model Workspace Protocol by Jake Van Clief and David McDermott. See [Credits](#credits).
 
+## Why
+
+Long projects with an AI assistant tend to fail in the same ways: a new session forgets what was decided, the architecture document describes a project that no longer exists, and the model fills a gap with something plausible that nobody asked for. This skill keeps the decisions in files, checks where each one came from, and asks you before any of them change.
+
+It's meant for projects that last more than one session. For a one-off task, it's more structure than you need.
+
+## How it works
+
+```mermaid
+flowchart LR
+    idea["00_idea<br/>shared understanding"] -->|you approve| research["21_research"]
+    research --> lab["22_lab<br/>one folder per feature"]
+    lab --> validation["23_validation<br/>contracts and tests"]
+    validation -->|checks fail| lab
+    validation -->|checks pass,<br/>you approve| output["30_output<br/>approved version"]
+    output -->|previous version| archive["90_archive"]
+```
+
+Every statement in the idea documents has an ID and a source:
+
+```
+- [REQ-004] Reports export to CSV
+  - source: stages/10_context/raw_inputs/brief.md "exports must be CSV"
+- [REQ-005] Reports are generated weekly
+  - source: user
+```
+
+If the quote isn't in that file, word for word, the check fails. Statements marked `source: user` are listed separately before you approve, so you can confirm you really said them. An inferred requirement has no source, so the model has to find one or ask you.
+
 ## Requirements
 
 - Python 3, standard library only. Tested with Python 3.14 on Windows 11.
@@ -106,6 +135,16 @@ In Claude Code:
 
 To resume later, open a session in the project. The model gets a short brief with the phase, open questions and next step.
 
+### Security levels
+
+You choose the level with the model while building the idea, and approve it like any other decision.
+
+| Level | When | Adds |
+|---|---|---|
+| `none` | No sensitive data, credentials, untrusted input or other users | The reason, in `mwp.json` |
+| `baseline` | Any of those apply | A secure design document |
+| `elevated` | Exposed personal data, regulated or financial use, or an LLM that can act | Secure design, threat model and a policy the script checks |
+
 ## Project layout
 
 ```
@@ -133,6 +172,11 @@ Each project gets its own copy of `mwp.py`, so the checks don't depend on the sk
 - The approval log protects against model mistakes, not deliberate forgery.
 - The hooks match shell commands by text. An unusual one can get past them, and a harmless one that mentions a blocked command can be stopped.
 
+## Update or uninstall
+
+- **Update:** run `git pull` in `~/.claude/skills/mwp`. Existing projects keep the copy of `mwp.py` they were created with.
+- **Uninstall:** remove the four hook entries from `settings.json`, then delete `~/.claude/skills/mwp` and `~/.claude/mwp-state`. Your projects aren't affected.
+
 ## Tests
 
 ```
@@ -147,3 +191,7 @@ The core idea, using folder structure to give agents their context, with numbere
 > Jake Van Clief and David McDermott. *Interpretable Context Methodology: Folder Structure as Agentic Architecture*. 2026. [arXiv:2603.16021](https://arxiv.org/abs/2603.16021). Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 This skill is an independent adaptation for software projects. The source checks, recorded approvals, hooks and security levels are additions, and the authors haven't reviewed or endorsed it.
+
+## License
+
+[MIT](LICENSE). The paper has its own license, listed above.

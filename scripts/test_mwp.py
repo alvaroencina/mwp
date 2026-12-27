@@ -1,4 +1,4 @@
-"""Tests for mwp.py. Run: C:\\Python314\\python.exe -m pytest <this file>"""
+"""Tests for mwp.py. Run: python -m pytest scripts/test_mwp.py"""
 import json
 import shutil
 import subprocess
@@ -512,3 +512,11 @@ def test_status_reports_where_we_left_off(opened):
     out = cli(opened, "status").stdout
     assert "Next: exporter." in out and "Old." not in out
     assert "Statement about Purpose" in out and "Features in the lab: f" in out
+
+
+def test_status_ignores_template_examples(env, tmp_path):
+    root = tmp_path / "fresh"
+    assert cli(tmp_path, "init", str(root), "--name", "Fresh").returncode == 0
+    out = cli(root, "status").stdout
+    assert "Purpose: not agreed yet" in out
+    assert "One claim per statement" not in out and "Open question [" not in out

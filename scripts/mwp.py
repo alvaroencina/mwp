@@ -1004,13 +1004,18 @@ def features(root):
     return names
 
 
+def agreed(path):
+    """Statements outside HTML comments, so the brief never reports a template's examples as decisions."""
+    return parse(re.sub(r"<!--.*?-->", "", read(path), flags=re.S))[1]
+
+
 def brief(root):
     config, log, result = load_config(root), load_approvals(root), check_contracts(root)
     waiting = [rel for rel, r in result.items() if not r["approved"]]
     opened, lines = bool(log["gate_opened"]), [f"Project: {config.get('name')} ({root})"]
     lines.append("Phase: " + ("stages open" if opened else f"building {IDEA}/ with the user; other stages are locked"))
     if (root / PRD).is_file():
-        purpose = [s["text"] for s in parse(read(root / PRD))[1] if s["id"] and s["section"] == "Purpose"]
+        purpose = [s["text"] for s in agreed(root / PRD) if s["id"] and s["section"] == "Purpose"]
         lines.append("Purpose: " + (" ".join(purpose)[:600] or "not agreed yet"))
     lines.append(f"Security level: {(config.get('security') or {}).get('level') or 'not chosen yet'}")
     lines.append(f"Contracts approved: {len(result) - len(waiting)} of {len(result)}")
@@ -1021,7 +1026,7 @@ def brief(root):
         lines.append("Waiting for the user's reply: " + ", ".join(pending))
     for rel in result:
         if rel.endswith(".md") and (root / rel).is_file():
-            for s in parse(read(root / rel))[1]:
+            for s in agreed(root / rel):
                 if s["id"] and s["section"] == "Open questions":
                     lines.append(f"Open question [{s['id']}] {s['text']} ({s['status'] or 'no status'})")
     if opened:

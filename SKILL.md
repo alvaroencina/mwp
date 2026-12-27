@@ -11,7 +11,7 @@ A throwaway one-off task doesn't need this. Say so and just do the task.
 
 ## Commands
 
-The script is `scripts/mwp.py` in this skill, and each project gets its own copy at the root. On this machine run it with `C:\Python314\python.exe`.
+The script is `scripts/mwp.py` in this skill, and each project gets its own copy at the root. Run it with Python 3. On Windows, use the interpreter's full path, because a bare `python` can open the Microsoft Store instead. The mwp hook entries in `~/.claude/settings.json` show the path for this machine.
 
 | Command | Does |
 |---|---|

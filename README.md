@@ -1,0 +1,141 @@
+# mwp
+
+A [Claude Code](https://claude.com/claude-code) skill for project workspaces. The folders hold the shared context, so any model, in any session, can pick up where the last one stopped and keep the same direction.
+
+- **Idea first.** You and the model write down what you're building, and you approve it, before research or code starts.
+- **Contracts with sources.** Every statement in the idea documents needs a source: an exact quote from your material, or you. A script checks this; no model takes part in the verdict.
+- **Approvals from you.** Reply `approve` and a hook records it from your own message, tied to that exact version. Any later edit voids it.
+- **Documents that stay current.** Hooks remind the model to propose an update when your request, or a changed file, affects the scope, architecture or security.
+- **Security that fits the project.** Six questions decide whether it needs no security document, a short one, or a threat model and policy.
+
+It's based on *Interpretable Context Methodology* ([arXiv:2603.16021](https://arxiv.org/abs/2603.16021)), which proposes the Model Workspace Protocol.
+
+## Requirements
+
+- Python 3, standard library only. Tested with Python 3.14 on Windows 11.
+- Claude Code, for the skill and its hooks. In other tools the checks still work from the terminal, but the hooks don't run.
+
+## Install
+
+### 1. Clone it into your skills folder
+
+```
+git clone https://github.com/alvaroencina/mwp.git ~/.claude/skills/mwp
+```
+
+### 2. Register the hooks
+
+Without them, approving by reply, the blocks and the reminders don't work.
+
+Merge these entries into `hooks` in `~/.claude/settings.json`. If an event already has entries, add this one to its list instead of replacing them. Change both paths, in all four places:
+
+- `/path/to/python3`: full path to your Python. On Windows, write it as `C:\\Path\\to\\python.exe`. Avoid a bare `python`, which can open the Microsoft Store instead.
+- `/path/to/.claude`: full path to your `.claude` folder.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/python3",
+            "args": ["-E", "-S", "/path/to/.claude/skills/mwp/scripts/hook.py"],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|CronCreate|ScheduleWakeup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/python3",
+            "args": ["-E", "-S", "/path/to/.claude/skills/mwp/scripts/hook.py"],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Read|Edit|Write|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/python3",
+            "args": ["-E", "-S", "/path/to/.claude/skills/mwp/scripts/hook.py"],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/path/to/python3",
+            "args": ["-E", "-S", "/path/to/.claude/skills/mwp/scripts/hook.py"],
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The hooks are global so they also work when a session starts in a parent folder. Outside MWP projects they have almost nothing to do, but each one still adds about 0.15 seconds per call.
+
+## Use
+
+In Claude Code:
+
+```
+/mwp my-project A short description
+```
+
+1. **Build the idea.** The model asks one question at a time and fills in `stages/00_idea/`.
+2. **Approve it.** Reply `approve` (or `aprobado`) when a document is ready. "Looks good" doesn't count. Research, lab, validation and output open once every idea document is approved.
+3. **Research, then build.** Each feature gets its own folder in the lab.
+4. **Validate and release.** The script checks the contracts, policy, data and tests. If they pass, your `approve` authorizes that exact version. Releasing it archives the previous one.
+
+To resume later, open a session in the project. The model gets a short brief with the phase, open questions and next step.
+
+## Project layout
+
+```
+<project>/
+├── AGENTS.md, CLAUDE.md      identity and how to resume
+├── context.md                current phase, decisions, next steps
+├── mwp.json                  tests, security level, triggers
+├── mwp.py                    the checker
+└── stages/
+    ├── 00_idea/              shared understanding, approved first
+    ├── 10_context/           session log, to-dos, raw inputs
+    ├── 20_stages/            research, lab, validation
+    ├── 30_output/            latest approved working version
+    └── 90_archive/           previous approved versions
+```
+
+Each project gets its own copy of `mwp.py`, so the checks don't depend on the skill once the project exists. Only adding optional documents does. Outside Claude Code, run `python mwp.py status` to see where things stand and `python mwp.py approve` to approve from a terminal.
+
+[`SKILL.md`](SKILL.md) has the full specification, and [`references/security.md`](references/security.md) the security levels.
+
+## Limits
+
+- The script proves that a quote exists, not that it supports the statement. Your approval covers that.
+- Stage contracts are checked for format and approval, not for sources.
+- The approval log protects against model mistakes, not deliberate forgery.
+- The hooks match shell commands by text. An unusual one can get past them, and a harmless one that mentions a blocked command can be stopped.
+
+## Tests
+
+```
+python -m pip install pytest
+python -m pytest scripts/test_mwp.py
+```

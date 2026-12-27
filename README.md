@@ -8,7 +8,7 @@ A [Claude Code](https://claude.com/claude-code) skill for project workspaces. Th
 - **Documents that stay current.** Hooks remind the model to propose an update when your request, or a changed file, affects the scope, architecture or security.
 - **Security that fits the project.** Six questions decide whether it needs no security document, a short one, or a threat model and policy.
 
-It's based on *Interpretable Context Methodology* ([arXiv:2603.16021](https://arxiv.org/abs/2603.16021)), which proposes the Model Workspace Protocol.
+It builds on the Model Workspace Protocol by Jake Van Clief and David McDermott. See [Credits](#credits).
 
 ## Requirements
 
@@ -139,3 +139,11 @@ Each project gets its own copy of `mwp.py`, so the checks don't depend on the sk
 python -m pip install pytest
 python -m pytest scripts/test_mwp.py
 ```
+
+## Credits
+
+The core idea, using folder structure to give agents their context, with numbered stages and Markdown contracts, comes from:
+
+> Jake Van Clief and David McDermott. *Interpretable Context Methodology: Folder Structure as Agentic Architecture*. 2026. [arXiv:2603.16021](https://arxiv.org/abs/2603.16021). Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+This skill is an independent adaptation for software projects. The source checks, recorded approvals, hooks and security levels are additions, and the authors haven't reviewed or endorsed it.

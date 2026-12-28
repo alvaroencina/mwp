@@ -6,7 +6,7 @@
 
 Do this at the start of every session, whatever model or tool you are:
 
-1. Run `python mwp.py status`. It is read-only, and reports the phase, approvals, open questions and next step.
+1. Run `python workspace.py status`. It is read-only, and reports the phase, approvals, open questions and next step.
 2. Read `context.md`, then every document in `stages/00_idea/`. That folder is the shared understanding with the user, and it drives all other work.
 3. Read the `context.md` of the stage you are about to work in.
 4. Tell the user the project's direction and next step in your own words. Flag anything that conflicts with `stages/00_idea/` before continuing.
@@ -22,7 +22,7 @@ Optional: if the `uso-tokens` skill is available, use it with `--project .` when
 | Path | Holds |
 |---|---|
 | `context.md` | Current phase, dated decisions, next steps |
-| `mwp.json` | Test commands, security level, triggers |
+| `workspace.json` | Test commands, security level, triggers |
 | `stages/00_idea/` | What we agreed to build |
 | `stages/10_context/` | Session log, to-dos, raw inputs from the user |
 | `stages/20_stages/` | Research, then lab, then validation |
@@ -42,8 +42,8 @@ Optional: if the `uso-tokens` skill is available, use it with `--project .` when
 ## Rules
 
 - Never infer a requirement. Quote its source, or ask the user.
-- Never treat something as approved unless the user said so explicitly. Only `mwp.py` writes `approvals.json`.
-- Never edit `stages/30_output/` or the reports by hand. Use `mwp.py validate` and `mwp.py promote`.
+- Never treat something as approved unless the user said so explicitly. Only `workspace.py` writes `approvals.json`.
+- Never edit `stages/30_output/` or the reports by hand. Use `workspace.py validate` and `workspace.py promote`.
 - Editing an approved document voids its approval. Say so, and request approval again.
 - End each work session with an entry in `stages/10_context/session_log.md`.
 - Use a new conversation for each feature or plan step. When one is done, write the log and next steps, then ask the user to start a fresh conversation: the folders carry the context, and a long conversation is re-read on every call.

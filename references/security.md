@@ -11,11 +11,11 @@ Ask the user these questions, one at a time. Do not answer them on the user's be
 
 | Level | When | Command |
 |---|---|---|
-| `none` | Every answer is no | Set `security.level` and `security.reason` in `mwp.json` |
-| `baseline` | Any answer is yes | `mwp.py add security-baseline` |
-| `elevated` | Exposed personal data, regulated or financial use, or an LLM that can act | `mwp.py add security-elevated` |
+| `none` | Every answer is no | Set `security.level` and `security.reason` in `workspace.json` |
+| `baseline` | Any answer is yes | `workspace.py add security-baseline` |
+| `elevated` | Exposed personal data, regulated or financial use, or an LLM that can act | `workspace.py add security-elevated` |
 
-Record the reason in `mwp.json` at every level. The level is part of the contract, so the user approves it.
+Record the reason in `workspace.json` at every level. The level is part of the contract, so the user approves it.
 
 ## Writing the documents
 

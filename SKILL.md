@@ -1,12 +1,12 @@
 ---
 name: workspace
-description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote or resume in a folder containing mwp.json.
+description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote or resume in a folder containing workspace.json or mwp.json.
 argument-hint: "<project-name> [description]"
 license: MIT
 compatibility: Needs Python 3. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
-  version: "2.1"
+  version: "2.2"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -19,7 +19,7 @@ A throwaway one-off task doesn't need this. Say so and just do the task.
 
 ## Commands
 
-The script is `scripts/mwp.py` in this skill, and each project gets its own copy at the root. Run it with Python 3. On Windows, use the interpreter's full path, because a bare `python` can open the Microsoft Store instead. This skill's hook entries in `~/.claude/settings.json` show the path for this machine.
+The script is `scripts/workspace.py` in this skill, and each project gets its own copy at the root. Run it with Python 3. On Windows, use the interpreter's full path, because a bare `python` can open the Microsoft Store instead. This skill's hook entries in `~/.claude/settings.json` show the path for this machine.
 
 | Command | Does |
 |---|---|
@@ -41,8 +41,8 @@ Commands find the project from the current folder. Use `--project <dir>` before 
 <project>/
 ├── AGENTS.md, CLAUDE.md      identity and how to resume (CLAUDE.md imports AGENTS.md)
 ├── context.md                current phase, decisions, next steps
-├── mwp.json                  tests, security level, triggers
-├── mwp.py                    the checker
+├── workspace.json            tests, security level, triggers
+├── workspace.py              the checker
 └── stages/
     ├── 00_idea/              shared understanding, approved first
     ├── 10_context/           session_log.md, todo.md, raw_inputs/
@@ -53,6 +53,8 @@ Commands find the project from the current folder. Use `--project <dir>` before 
     ├── 30_output/            latest approved working version
     └── 90_archive/           previous approved versions
 ```
+
+Projects created before version 2.2 have `mwp.json`, `mwp.py` and `.mwp-delete` instead. Both sets of names work: use the ones the project has, and don't rename them, because approvals are tied to the file name.
 
 Every project has all of these stages. What scales is the content: a small project may have one page of research and one feature.
 
@@ -73,7 +75,7 @@ Work through `product_requirement.md`, then `system_architecture.md`, then secur
 - Choose the security level with the user, using `references/security.md`.
 - Add a dictionary when terms are ambiguous, and coding standards when rules go beyond the linter.
 - Put unknowns in Open questions. Never fill a gap with a guess, even a likely one.
-- Fill in `mwp.json` and the marked parts of `AGENTS.md`.
+- Fill in `workspace.json` and the marked parts of `AGENTS.md`.
 
 ### Statement format
 
@@ -99,15 +101,15 @@ Every statement in these documents needs an ID and a source:
 
 Only an explicit reply counts. If the user says "looks good" or "approve, but change X", nothing is recorded: make the change if there is one, request again, and ask for a clear answer. Never write to `approvals.json`, and never describe something as approved or closed before the script confirms it.
 
-Outside Claude Code there is no hook, so the user runs `python mwp.py approve` in a terminal.
+Outside Claude Code there is no hook, so the user runs `python workspace.py approve` in a terminal.
 
 Any edit voids a document's approval. Say so when you propose one.
 
 ## Research, lab, validation, output
 
 - **Research:** save source material in `references/` and findings in `outputs/`. If a finding challenges the idea, propose a change to `00_idea/`.
-- **Lab:** each feature folder holds only new or changed files, using the same paths they will have in `30_output/`. Keep notes in `_notes/`, which is never promoted. List paths to remove in `.mwp-delete`, one per line.
-- **Validation:** `mwp.json` must define at least one real check:
+- **Lab:** each feature folder holds only new or changed files, using the same paths they will have in `30_output/`. Keep notes in `_notes/`, which is never promoted. List paths to remove in `.workspace-delete`, one per line.
+- **Validation:** `workspace.json` must define at least one real check:
   - `test_commands`: lists of arguments, run in a temporary build of the output plus the feature. `{python}` is the interpreter and `{tests}` is the `2_tests/tests/` folder.
   - `data_contracts`: `{"data": "<path in output>", "schema": "<file in 1_contracts/schemas/>"}`
   - `required_files`: paths that must exist in the output

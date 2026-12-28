@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Workspace project checker. Standard library only; no model takes part in any verdict.
 
-Usage: mwp.py [--project DIR] COMMAND
+Usage: workspace.py [--project DIR] COMMAND
   init DIR [--name NAME]   create a project (skill copy only)
   add MODULE               add an optional document (skill copy only)
   status                   print the resume brief
@@ -23,6 +23,11 @@ import time
 from pathlib import Path
 
 # argparse, shutil, subprocess and tempfile are imported where used: hooks run around every tool call.
+
+# The first name is the current one. The others belong to projects created before the skill was renamed.
+CONFIGS = ("workspace.json", "mwp.json")
+SCRIPTS = ("workspace.py", "mwp.py")
+DELETE_LISTS = (".workspace-delete", ".mwp-delete")
 
 IDEA = "stages/00_idea"
 CONTEXT = "stages/10_context"
@@ -72,7 +77,7 @@ DEFAULT_TRIGGERS = {
 SECRET_PATTERNS = [r"AKIA[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"gh[pousr]_[A-Za-z0-9]{36}",
                    r"sk-ant-[A-Za-z0-9_-]{20,}", r"xox[abprs]-[A-Za-z0-9-]{10,}"]
 SKIP = {"node_modules", ".venv", "venv", "__pycache__", ".git", ".pytest_cache", "_notes", ".gitkeep",
-        ".mwp-delete"}
+        *DELETE_LISTS}
 MIN_QUOTE = 12
 FIRST_LOG_REMINDER = 3  # unlogged edits before the first reminder, so tiny fixes stay quiet
 LOG_REMINDER_EDITS = 15  # after the first reminder, wait for this many more edits
@@ -216,9 +221,13 @@ def find_root(start):
     except (OSError, ValueError):
         return None
     for folder in [start, *start.parents]:
-        if (folder / "mwp.json").is_file() and (folder / "stages").is_dir():
+        if (folder / "stages").is_dir() and any((folder / n).is_file() for n in CONFIGS):
             return folder
     return None
+
+
+def config_name(root):
+    return next((n for n in CONFIGS if (root / n).is_file()), CONFIGS[0])
 
 
 def relative(root, path):
@@ -256,12 +265,13 @@ def matches(rel, pattern):
 
 
 def load_config(root):
+    name = config_name(root)
     try:
-        data = json.loads(read(root / "mwp.json"))
+        data = json.loads(read(root / name))
     except ValueError as e:
-        raise Problem(f"mwp.json is not valid JSON: {e}")
+        raise Problem(f"{name} is not valid JSON: {e}")
     if not isinstance(data, dict):
-        raise Problem("mwp.json must be an object")
+        raise Problem(f"{name} must be an object")
     return data
 
 
@@ -280,7 +290,7 @@ def load_approvals(root):
 
 def documents(root, opened):
     """Every contract that must be valid and approved at this point in the project."""
-    docs = ["mwp.json", PRD, ARC, IDEA + "/context.md", CONTEXT + "/context.md"]
+    docs = [config_name(root), PRD, ARC, IDEA + "/context.md", CONTEXT + "/context.md"]
     docs += [p.relative_to(root).as_posix() for p in sorted((root / IDEA).rglob("*"))
              if p.is_file() and p.name != ".gitkeep"]
     if opened:
@@ -465,7 +475,7 @@ def check_document(root, rel):
     path = root / rel
     if not path.is_file():
         return ["file is missing"]
-    if rel == "mwp.json":
+    if rel == config_name(root):
         return config_errors(root)
     if path.suffix == ".json":
         try:
@@ -660,15 +670,15 @@ def approval_reply(prompt, pending, requested):
 # --- commands --------------------------------------------------------------------
 
 def say_project(root):
-    print(f"[mwp] project: {root}")
+    print(f"[workspace] project: {root}")
 
 
 def cmd_init(args):
     import shutil
     target, templates = Path(args.dir).resolve(), Path(__file__).resolve().parent.parent / "templates"
     if not templates.is_dir():
-        raise Problem("init needs the skill's copy of mwp.py, which has the templates")
-    for name in ("AGENTS.md", "CLAUDE.md", "context.md", "mwp.json", "mwp.py", "stages"):
+        raise Problem("init needs the skill's copy of the script, which has the templates")
+    for name in ("AGENTS.md", "CLAUDE.md", "context.md", *CONFIGS, *SCRIPTS, "stages"):
         if (target / name).exists():
             raise Problem(f"{target / name} already exists; nothing was changed")
     name = args.name or target.name
@@ -678,10 +688,10 @@ def cmd_init(args):
     files.update(FIRST_CONTEXTS)
     files[CONTEXT + "/raw_inputs/.gitkeep"] = files[CONTRACTS + "/schemas/.gitkeep"] = ""
     create(target, {k: v.replace("{{NAME}}", name) for k, v in files.items()})
-    write_json(target / "mwp.json", {"name": name, "security": {"level": "", "reason": ""}, "test_commands": [],
+    write_json(target / CONFIGS[0], {"name": name, "security": {"level": "", "reason": ""}, "test_commands": [],
                                      "data_contracts": [], "required_files": [], "triggers": DEFAULT_TRIGGERS})
     write_json(target / APPROVALS, {"pending": {}, "approvals": [], "gate_opened": None})
-    shutil.copyfile(__file__, target / "mwp.py")
+    shutil.copyfile(__file__, target / SCRIPTS[0])
     say_project(target)
     print(f"Created {name}. Next: build {IDEA}/ with the user.")
 
@@ -697,7 +707,7 @@ def create(root, files):
 def cmd_add(root, args):
     templates = Path(__file__).resolve().parent.parent / "templates" / "optional"
     if not templates.is_dir():
-        raise Problem("add needs the skill's copy of mwp.py, which has the templates")
+        raise Problem("add needs the skill's copy of the script, which has the templates")
     for name, folder in MODULES[args.module].items():
         exists = (root / folder / name).exists()
         create(root, {f"{folder}/{name}": read(templates / name)})
@@ -759,7 +769,7 @@ def mark_pending(root, names):
     write_json(root / APPROVALS, log)
     say_project(root)
     for rel in names:
-        print(f"[mwp] awaiting approval: {rel}")
+        print(f"[workspace] awaiting approval: {rel}")
 
 
 def cmd_approve(root, args):
@@ -812,14 +822,13 @@ def assemble(root, feature):
     if (folder / "context.md").exists():
         raise Problem("a feature can't have a context.md at its root; that name belongs to the output stage")
     changes, files = product_files(folder), product_files(root / OUTPUT)
-    listing = folder / ".mwp-delete"
-    deletions = [x.strip().replace("\\", "/") for x in read(listing).splitlines() if x.strip()] \
-        if listing.exists() else []
+    deletions = [x.strip().replace("\\", "/") for n in DELETE_LISTS if (folder / n).exists()
+                 for x in read(folder / n).splitlines() if x.strip()]
     if not changes and not deletions:
         raise Problem(f"{LAB}/{feature} has nothing to promote")
     for name in deletions:
         if name not in files:
-            raise Problem(f".mwp-delete names a file that is not in the output: {name}")
+            raise Problem(f"the delete list names a file that is not in the output: {name}")
         del files[name]
     files.update(changes)
     return files
@@ -875,7 +884,7 @@ def test_findings(root, files):
     import subprocess
     import tempfile
     config, findings = load_config(root), []
-    with tempfile.TemporaryDirectory(prefix="mwp-", ignore_cleanup_errors=True) as folder:
+    with tempfile.TemporaryDirectory(prefix="workspace-", ignore_cleanup_errors=True) as folder:
         build = Path(folder).resolve() / "build"
         build.mkdir()
         copy_files(files, build)
@@ -1148,12 +1157,12 @@ def on_post_tool(data, session):
     tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
     if tool in ("Bash", "PowerShell"):
         output = "\n".join(all_strings(data.get("tool_response")))
-        found = re.search(r"^\[mwp\] project: (.+?)\s*$", output, flags=re.M)
+        found = re.search(r"^\[(?:workspace|mwp)\] project: (.+?)\s*$", output, flags=re.M)
         root = find_root(found.group(1)) if found else None
         if not root:
             return {}
         text = session.enter(root)
-        for rel in re.findall(r"^\[mwp\] awaiting approval: (.+?)\s*$", output, flags=re.M):
+        for rel in re.findall(r"^\[(?:workspace|mwp)\] awaiting approval: (.+?)\s*$", output, flags=re.M):
             session.add("requested", root, rel)
         return context_output("PostToolUse", text)
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
@@ -1176,7 +1185,7 @@ def stale_artifacts(root, session):
         config = {}
     triggers = {**DEFAULT_TRIGGERS, **(config.get("triggers") or {})}
     security = next((d for d in (IDEA + "/security/secure_design.md", IDEA + "/secure_design.md")
-                     if (root / d).is_file()), "mwp.json")
+                     if (root / d).is_file()), config_name(root))
     stale = {}
     for event in session.of(root, "edit"):
         rel = event["value"]
@@ -1197,7 +1206,7 @@ def on_stop(data, session):
     for target, cause in stale_artifacts(root, session).items():
         if target not in reminded:
             session.add("reminded", root, target)
-            what = "the security level in mwp.json" if target == "mwp.json" else target
+            what = f"the security level in {target}" if target in CONFIGS else target
             reasons.append(f"{cause} changed, which may affect {what}. Propose the update to the user, or say in one "
                            "sentence why none is needed.")
     log_rel, unlogged, reminders = CONTEXT + "/session_log.md", 0, 0
@@ -1214,7 +1223,7 @@ def on_stop(data, session):
     return {"decision": "block", "reason": "Workspace reminder.\n- " + "\n- ".join(reasons)}
 
 
-PROTECTED = (APPROVALS, CONTRACT_REPORT, VALIDATION_REPORT, "mwp.py")
+PROTECTED = (APPROVALS, CONTRACT_REPORT, VALIDATION_REPORT, *SCRIPTS)
 GATED = (RESEARCH, LAB, TESTS, OUTPUT)
 WRITES = re.compile(r">|(?:^|[\s(;&|'\"])(?:rm|rmdir|del|mv|move|tee|touch|mkdir|truncate|dd|ln|install|ni|ri|rsync|"
                     r"sed\s+(?:-\S+\s+)*-i\S*|git\s+(?:checkout|restore|clean)|"
@@ -1231,11 +1240,11 @@ LAUNCHES_CLAUDE = re.compile(r"(?:^|[;&|(\n])\s*(?:&\s*)?(?:\w+=\S*\s+)*[\"']?(?
 
 def blocked_path(rel, opened):
     if rel in PROTECTED:
-        return f"{rel} is written only by mwp.py"
+        return f"{rel} is written only by the project's script"
     if not opened and any(rel == g or rel.startswith(g + "/") for g in GATED):
         return f"every document in {IDEA}/ must be approved by the user before work starts here"
     if (rel.startswith(OUTPUT + "/") and rel != OUTPUT + "/context.md") or rel.startswith(ARCHIVE + "/"):
-        return "output changes only through mwp.py validate and mwp.py promote"
+        return "output changes only through validate and promote"
     return None
 
 
@@ -1257,8 +1266,8 @@ def blocked_command(command, opened, cwd_rel):
             for name, rel in names.items():
                 if name in part:
                     return blocked_path(rel, opened)
-            if re.search(r"(?:>|\btee|-i\S*|\brm|\bmv)\s[^|;]*\bmwp\.py\s*$", part):
-                return "mwp.py is not edited by hand"
+            if re.search(r"(?:>|\btee|-i\S*|\brm|\bmv)\s[^|;]*\b(?:workspace|mwp)\.py\s*$", part):
+                return "the project's script is not edited by hand"
             if inside:
                 return inside
     return None
@@ -1274,7 +1283,7 @@ def on_pre_tool(data, session):
     if tool in ("Bash", "PowerShell"):
         command = tool_input.get("command") or ""
         root = find_root(data.get("cwd") or ".") or session.active()
-        if re.search(r"\bmwp\.py\b[^|;&\n]*\s(?:approve|hook)\b", command):
+        if re.search(r"\b(?:workspace|mwp)\.py\b[^|;&\n]*\s(?:approve|hook)\b", command):
             return deny("only the user approves. Run request, then ask them to reply approve")
         if not root:
             return {}

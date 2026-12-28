@@ -141,7 +141,7 @@ You choose the level with the model while building the idea, and approve it like
 
 | Level | When | Adds |
 |---|---|---|
-| `none` | No sensitive data, credentials, untrusted input or other users | The reason, in `mwp.json` |
+| `none` | No sensitive data, credentials, untrusted input or other users | The reason, in `workspace.json` |
 | `baseline` | Any of those apply | A secure design document |
 | `elevated` | Exposed personal data, regulated or financial use, or an LLM that can act | Secure design, threat model and a policy the script checks |
 
@@ -151,8 +151,8 @@ You choose the level with the model while building the idea, and approve it like
 <project>/
 ├── AGENTS.md, CLAUDE.md      identity and how to resume
 ├── context.md                current phase, decisions, next steps
-├── mwp.json                  tests, security level, triggers
-├── mwp.py                    the checker
+├── workspace.json            tests, security level, triggers
+├── workspace.py              the checker
 └── stages/
     ├── 00_idea/              shared understanding, approved first
     ├── 10_context/           session log, to-dos, raw inputs
@@ -161,9 +161,9 @@ You choose the level with the model while building the idea, and approve it like
     └── 90_archive/           previous approved versions
 ```
 
-`mwp` stands for Model Workspace Protocol, from the paper in [Credits](#credits). It was this skill's first name, and the project files keep it so existing projects still work.
+This skill was first called `mwp`, after the Model Workspace Protocol from the paper in [Credits](#credits). Projects created before version 2.2 have `mwp.json`, `mwp.py` and `.mwp-delete` instead, and they still work. Don't rename those files: approvals are tied to the file name.
 
-Each project gets its own copy of `mwp.py`, so the checks don't depend on the skill once the project exists. Only adding optional documents does. Outside Claude Code, run `python mwp.py status` to see where things stand and `python mwp.py approve` to approve from a terminal.
+Each project gets its own copy of `workspace.py`, so the checks don't depend on the skill once the project exists. Only adding optional documents does. Outside Claude Code, run `python workspace.py status` to see where things stand and `python workspace.py approve` to approve from a terminal.
 
 [`SKILL.md`](SKILL.md) has the full specification, and [`references/security.md`](references/security.md) the security levels.
 
@@ -176,14 +176,14 @@ Each project gets its own copy of `mwp.py`, so the checks don't depend on the sk
 
 ## Update or uninstall
 
-- **Update:** run `git pull` in `~/.claude/skills/workspace`. Existing projects keep the copy of `mwp.py` they were created with.
+- **Update:** run `git pull` in `~/.claude/skills/workspace`. Existing projects keep the copy of `workspace.py` they were created with.
 - **Uninstall:** remove the four hook entries from `settings.json`, then delete `~/.claude/skills/workspace` and `~/.claude/mwp-state`. Your projects aren't affected.
 
 ## Tests
 
 ```
 python -m pip install pytest
-python -m pytest scripts/test_mwp.py
+python -m pytest scripts/test_workspace.py
 ```
 
 ## Credits

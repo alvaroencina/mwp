@@ -1,4 +1,4 @@
-"""Tests for mwp.py. Run: python -m pytest scripts/test_mwp.py"""
+"""Tests for workspace.py. Run: python -m pytest scripts/test_workspace.py"""
 import json
 import shutil
 import subprocess
@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).with_name("mwp.py")
+SCRIPT = Path(__file__).with_name("workspace.py")
 HOOK = Path(__file__).with_name("hook.py")
 sys.path.insert(0, str(SCRIPT.parent))
-import mwp  # noqa: E402
+import workspace  # noqa: E402
 
 IDEA = "stages/00_idea/"
 PRD = IDEA + "product_requirement.md"
@@ -23,7 +23,7 @@ LAB = "stages/20_stages/22_lab/"
 
 def doc(kind, prefix, extra=""):
     out = [f"# {kind}", ""]
-    for i, section in enumerate(mwp.SECTIONS[kind], 1):
+    for i, section in enumerate(workspace.SECTIONS[kind], 1):
         out += [f"## {section}", ""]
         if section == "Open questions":
             out += ["None.", ""]
@@ -71,7 +71,7 @@ def write(root, rel, text):
 
 
 def config(root, **changes):
-    path = root / "mwp.json"
+    path = root / "workspace.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data.update(changes)
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -130,7 +130,8 @@ def approvals(root):
 
 def test_init_creates_only_the_first_folders(project):
     assert (project / "CLAUDE.md").read_text().strip() == "@AGENTS.md"
-    assert (project / "mwp.py").exists() and (project / PRD).exists()
+    assert (project / "workspace.py").exists() and (project / "workspace.json").exists()
+    assert (project / PRD).exists() and not list(project.glob("*mwp*"))
     assert not (project / LAB).exists() and not (project / "stages/30_output").exists()
 
 
@@ -149,7 +150,7 @@ def test_unlock_updates_the_phase(opened):
 
 
 def test_project_copy_works_alone(opened):
-    p = subprocess.run([sys.executable, "mwp.py", "status"], cwd=opened, capture_output=True, text=True)
+    p = subprocess.run([sys.executable, "workspace.py", "status"], cwd=opened, capture_output=True, text=True)
     assert p.returncode == 0 and "Demo" in p.stdout
 
 
@@ -202,7 +203,7 @@ def test_open_questions(project, status, ok):
 
 def test_security_level_requires_documents(project):
     config(project, security={"level": "baseline", "reason": "Uses an API key"})
-    p = cli(project, "request", "mwp.json")
+    p = cli(project, "request", "workspace.json")
     assert p.returncode != 0 and "secure_design.md" in p.stdout
 
 
@@ -292,14 +293,14 @@ def test_gate_blocks_until_unlocked(project):
 
 def test_after_unlock_lab_open_but_output_protected(opened):
     assert decision(opened, "Write", file_path=str(opened / LAB / "f/app.py")) is None
-    for rel in (APPROVALS, REPORT, "mwp.py", "stages/30_output/app.py", "stages/90_archive/x"):
+    for rel in (APPROVALS, REPORT, "workspace.py", "stages/30_output/app.py", "stages/90_archive/x"):
         assert decision(opened, "Edit", file_path=str(opened / rel)) == "deny", rel
 
 
 @pytest.mark.parametrize("command, blocked", [
-    ("python mwp.py approve", True),
-    ("python mwp.py --project x approve", True),
-    ("echo '{}' | python mwp.py hook", True),
+    ("python workspace.py approve", True),
+    ("python workspace.py --project x approve", True),
+    ("echo '{}' | python workspace.py hook", True),
     (f"echo '{{}}' > {APPROVALS}", True),
     (f"Set-Content -Path {APPROVALS} -Value x", True),
     ("sed -i s/a/b/ stages/30_output/app.py", True),
@@ -312,9 +313,9 @@ def test_after_unlock_lab_open_but_output_protected(opened):
     ("cd ~/.claude && grep approve settings.json", False),
     ("cp stages/30_output/a.py stages/20_stages/22_lab/f/a.py", False),
     (f"cat {APPROVALS} 2>/dev/null", False),
-    ("python mwp.py request all", False),
-    ("python mwp.py promote f", False),
-    ("grep -n approve mwp.py", False),
+    ("python workspace.py request all", False),
+    ("python workspace.py promote f", False),
+    ("grep -n approve workspace.py", False),
     ("git status", False),
 ])
 def test_shell_commands(opened, command, blocked):
@@ -391,14 +392,14 @@ def test_unapproved_idea_blocks_validation_before_tests(opened):
 
 def test_delete_list_cannot_escape(opened):
     feature(opened)
-    write(opened, LAB + "f/.mwp-delete", "../../../mwp.json\n")
+    write(opened, LAB + "f/.workspace-delete", "../../../workspace.json\n")
     assert cli(opened, "validate", "f").returncode != 0
-    assert (opened / "mwp.json").exists()
+    assert (opened / "workspace.json").exists()
 
 
 def test_no_checks_defined_fails(opened):
     config(opened, test_commands=[])
-    assert cli(opened, "request", "mwp.json").returncode != 0
+    assert cli(opened, "request", "workspace.json").returncode != 0
 
 
 def test_hardcoded_key_fails(opened):
@@ -410,12 +411,12 @@ def test_hardcoded_key_fails(opened):
 def test_schema_subset():
     schema = {"type": "object", "required": ["n"], "properties": {"n": {"type": "integer", "minimum": 1}},
               "additionalProperties": False}
-    assert mwp.schema_errors(schema) == []
-    assert mwp.data_errors({"n": 2}, schema) == []
-    assert mwp.data_errors({"n": True}, schema) and mwp.data_errors({"n": 0}, schema)
-    assert mwp.data_errors({}, schema) and mwp.data_errors({"n": 1, "z": 1}, schema)
-    assert mwp.schema_errors({"type": "string", "format": "email"})
-    assert mwp.schema_errors({"properties": {"a": {"oneOf": []}}})
+    assert workspace.schema_errors(schema) == []
+    assert workspace.data_errors({"n": 2}, schema) == []
+    assert workspace.data_errors({"n": True}, schema) and workspace.data_errors({"n": 0}, schema)
+    assert workspace.data_errors({}, schema) and workspace.data_errors({"n": 1, "z": 1}, schema)
+    assert workspace.schema_errors({"type": "string", "format": "email"})
+    assert workspace.schema_errors({"properties": {"a": {"oneOf": []}}})
 
 
 # --- attention ---------------------------------------------------------------
@@ -452,11 +453,11 @@ def test_stale_artifact_reminded_once(opened):
 def test_log_reminder_repeats_only_after_much_more_work(opened):
     edit(opened, LAB + "f/a.py")
     assert hook(opened, "Stop") == {}
-    for i in range(mwp.FIRST_LOG_REMINDER - 1):
+    for i in range(workspace.FIRST_LOG_REMINDER - 1):
         edit(opened, LAB + "f/a.py")
     assert "session_log" in hook(opened, "Stop")["reason"]
     edit(opened, "stages/10_context/session_log.md")
-    for i in range(mwp.LOG_REMINDER_EDITS - 1):
+    for i in range(workspace.LOG_REMINDER_EDITS - 1):
         edit(opened, LAB + "f/a.py")
     assert hook(opened, "Stop") == {}
     edit(opened, LAB + "f/a.py")
@@ -492,7 +493,7 @@ def test_silent_outside_projects(env):
 
 
 def test_malformed_config_never_breaks_work(opened):
-    (opened / "mwp.json").write_text("{nope", encoding="utf-8")
+    (opened / "workspace.json").write_text("{nope", encoding="utf-8")
     hook(opened, "UserPromptSubmit", prompt="hi")
     edit(opened, LAB + "f/package.json")
     hook(opened, "Stop")
@@ -520,3 +521,63 @@ def test_status_ignores_template_examples(env, tmp_path):
     out = cli(root, "status").stdout
     assert "Purpose: not agreed yet" in out
     assert "One claim per statement" not in out and "Open question [" not in out
+
+
+# --- projects created before the rename ----------------------------------------
+
+@pytest.fixture
+def legacy(opened):
+    """The opened project as the skill used to create it: mwp.json and mwp.py, approved under those names."""
+    (opened / "workspace.json").rename(opened / "mwp.json")
+    (opened / "workspace.py").rename(opened / "mwp.py")
+    path = opened / APPROVALS
+    path.write_text(path.read_text(encoding="utf-8").replace("workspace.json", "mwp.json"), encoding="utf-8")
+    return opened
+
+
+def test_legacy_approvals_still_hold(legacy):
+    p = cli(legacy, "contracts")
+    assert p.returncode == 0 and "approved    mwp.json" in p.stdout and "workspace.json" not in p.stdout
+    p = subprocess.run([sys.executable, "mwp.py", "status"], cwd=legacy, capture_output=True, text=True)
+    assert p.returncode == 0 and "Demo" in p.stdout
+    assert "Phase" in say(legacy, "hello")["hookSpecificOutput"]["additionalContext"]
+
+
+def test_legacy_project_is_still_guarded(legacy):
+    assert decision(legacy, "Edit", file_path=str(legacy / "mwp.py")) == "deny"
+    assert decision(legacy, "Bash", command="python mwp.py approve") == "deny"
+    assert decision(legacy, "Bash", command="echo x > mwp.py") == "deny"
+    edit(legacy, LAB + "f/auth/login.py")
+    assert "security level in mwp.json" in hook(legacy, "Stop")["reason"]
+
+
+def test_legacy_script_output_is_still_recognised(legacy):
+    write(legacy, PRD, doc("product_requirement.md", "NEW"))
+    out = cli(legacy, "request", PRD).stdout.replace("[workspace]", "[mwp]")
+    assert "[mwp] awaiting approval" in out
+    hook(legacy, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": out})
+    before = len(approvals(legacy)["approvals"])
+    say(legacy, "approve")
+    assert len(approvals(legacy)["approvals"]) == before + 1
+
+
+@pytest.mark.parametrize("name", [".workspace-delete", ".mwp-delete"])
+def test_delete_list_removes_from_output(legacy, name):
+    feature(legacy)
+    write(legacy, LAB + "f/old.py", "y = 1\n")
+    assert validated(legacy).returncode == 0
+    say(legacy, "approve")
+    assert cli(legacy, "promote", "f").returncode == 0
+    write(legacy, LAB + f"g/{name}", "old.py\n")
+    assert validated(legacy, "g").returncode == 0
+    say(legacy, "approve")
+    assert cli(legacy, "promote", "g").returncode == 0
+    out = legacy / "stages/30_output"
+    assert (out / "app.py").exists() and not (out / "old.py").exists() and not (out / name).exists()
+
+
+def test_init_refuses_a_legacy_project(legacy):
+    for name in ("AGENTS.md", "CLAUDE.md", "context.md"):
+        (legacy / name).unlink()
+    p = cli(legacy, "init", str(legacy))
+    assert p.returncode != 0 and "mwp.json already exists" in p.stdout

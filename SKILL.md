@@ -1,6 +1,14 @@
 ---
 name: mwp
 description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve. Use when the user invokes /mwp <project-name> [description], asks to scaffold or set up a new project with context, "arma el mwp para X", or asks to add a module, approve a contract, validate, promote or resume in a folder containing mwp.json.
+argument-hint: "<project-name> [description]"
+license: MIT
+compatibility: Needs Python 3. The approval and guard hooks are written for Claude Code.
+metadata:
+  author: alvaroencina
+  version: "2.1"
+  repository: https://github.com/alvaroencina/mwp
+  based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
 
 # MWP: project workspace
@@ -118,6 +126,7 @@ After `00_idea/` changes, lab work can continue, but validation and promotion wa
 ## Resuming and ending a session
 
 - **Start:** follow "Resume here" in the project's `AGENTS.md`. State the direction and next step before you work.
+- **One step, one conversation:** when a feature or plan step is done, finish the log and next steps, then ask the user to start a fresh conversation. A long conversation is re-read on every call; the folders already hold what the next one needs. Subagents that build get one task each, not a whole step.
 - **When a decision is made:** add a dated line to `context.md` that points to the document with the detail.
 - **End:** add an entry at the top of `session_log.md` as `## YYYY-MM-DD: title`, with what was done, what failed, what was decided and what's next. Update the phase and next steps in `context.md`.
 

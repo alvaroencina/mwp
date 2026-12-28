@@ -46,3 +46,5 @@ Optional: if the `uso-tokens` skill is available, use it with `--project .` when
 - Never edit `stages/30_output/` or the reports by hand. Use `mwp.py validate` and `mwp.py promote`.
 - Editing an approved document voids its approval. Say so, and request approval again.
 - End each work session with an entry in `stages/10_context/session_log.md`.
+- Use a new conversation for each feature or plan step. When one is done, write the log and next steps, then ask the user to start a fresh conversation: the folders carry the context, and a long conversation is re-read on every call.
+- If subagents build, start a new one for each task and give it only that task. One agent for a whole step grows the same way.

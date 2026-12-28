@@ -308,7 +308,7 @@ def test_after_unlock_lab_open_but_output_protected(opened):
     ("claude -p approve", True),
     ("echo approve | claude -p --resume x", True),
     ("cd x && C:/bin/claude.exe -p 'approve all'", True),
-    ("grep -rn approve ~/.claude/skills/mwp", False),
+    ("grep -rn approve ~/.claude/skills/workspace", False),
     ("cd ~/.claude && grep approve settings.json", False),
     ("cp stages/30_output/a.py stages/20_stages/22_lab/f/a.py", False),
     (f"cat {APPROVALS} 2>/dev/null", False),

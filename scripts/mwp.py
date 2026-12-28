@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MWP project checker. Standard library only; no model takes part in any verdict.
+"""Workspace project checker. Standard library only; no model takes part in any verdict.
 
 Usage: mwp.py [--project DIR] COMMAND
   init DIR [--name NAME]   create a project (skill copy only)
@@ -1091,10 +1091,10 @@ class Session:
             return ""
         self.add("briefed", root)
         try:
-            return ("Resume brief for this MWP project. Read its AGENTS.md, then state the direction and next step "
+            return ("Resume brief for this workspace project. Read its AGENTS.md, then state the direction and next step "
                     "before working.\n" + brief(root))
         except (Problem, OSError, ValueError) as e:
-            return f"This is an MWP project, but its status could not be read: {e}"
+            return f"This is a workspace project, but its status could not be read: {e}"
 
 
 def context_output(event, text, message=None):
@@ -1116,10 +1116,10 @@ def on_prompt(data, session):
     if chosen:
         approved, changed = record(root, chosen, prompt.strip(), data.get("session_id"))
         if approved:
-            message = "MWP approved: " + ", ".join(approved)
+            message = "Workspace approved: " + ", ".join(approved)
             notes.append(f"The user approved these exact versions: {', '.join(approved)}.")
         if changed:
-            message = (message + ". " if message else "MWP ") + "not approved, changed since requested: " + ", ".join(changed)
+            message = (message + ". " if message else "Workspace ") + "not approved, changed since requested: " + ", ".join(changed)
             notes.append(f"NOT approved because they changed after the request: {', '.join(changed)}. Request them again.")
         pending = load_approvals(root)["pending"]
     elif chosen is not None and pending:
@@ -1128,7 +1128,7 @@ def on_prompt(data, session):
     if pending:
         notes.append(f"Awaiting approval: {', '.join(pending)}. Nothing is approved until the user replies "
                      "`approve`, `approve <document>` or `approve all`; don't interpret other wording as approval.")
-    notes.append(f"MWP project {root}: if this request sets or changes scope, architecture, terms, standards or "
+    notes.append(f"Workspace project {root}: if this request sets or changes scope, architecture, terms, standards or "
                  f"security, name the document in {IDEA}/ that should hold it and propose the edit.")
     return context_output("UserPromptSubmit", "\n\n".join(n for n in notes if n), message)
 
@@ -1211,7 +1211,7 @@ def on_stop(data, session):
         reasons.append(f"Work in this project isn't in {log_rel} yet. Add an entry: done, failed, decided, next.")
     if not reasons:
         return {}
-    return {"decision": "block", "reason": "MWP reminder.\n- " + "\n- ".join(reasons)}
+    return {"decision": "block", "reason": "Workspace reminder.\n- " + "\n- ".join(reasons)}
 
 
 PROTECTED = (APPROVALS, CONTRACT_REPORT, VALIDATION_REPORT, "mwp.py")
@@ -1266,7 +1266,7 @@ def blocked_command(command, opened, cwd_rel):
 
 def deny(reason):
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                   "permissionDecisionReason": f"MWP: {reason}"}}
+                                   "permissionDecisionReason": f"Workspace: {reason}"}}
 
 
 def on_pre_tool(data, session):
@@ -1337,7 +1337,7 @@ def main():
             return cmd_init(args)
         root = find_root(args.project or ".")
         if not root:
-            raise Problem("no MWP project here; use --project DIR")
+            raise Problem("no workspace project here; use --project DIR")
         return {"add": cmd_add, "status": cmd_status, "contracts": cmd_contracts, "request": cmd_request,
                 "approve": cmd_approve, "unlock": cmd_unlock, "validate": cmd_validate,
                 "promote": cmd_promote}[args.command](root, args)

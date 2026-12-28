@@ -1,17 +1,17 @@
 ---
-name: mwp
-description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve. Use when the user invokes /mwp <project-name> [description], asks to scaffold or set up a new project with context, "arma el mwp para X", or asks to add a module, approve a contract, validate, promote or resume in a folder containing mwp.json.
+name: workspace
+description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote or resume in a folder containing mwp.json.
 argument-hint: "<project-name> [description]"
 license: MIT
 compatibility: Needs Python 3. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
   version: "2.1"
-  repository: https://github.com/alvaroencina/mwp
+  repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
 
-# MWP: project workspace
+# Project workspace
 
 A project's folders are its memory. Any model, in any session, should be able to read them and continue in the same direction. `stages/00_idea/` is the shared understanding between the user and the model: build it first, together. All other work follows from it.
 
@@ -19,7 +19,7 @@ A throwaway one-off task doesn't need this. Say so and just do the task.
 
 ## Commands
 
-The script is `scripts/mwp.py` in this skill, and each project gets its own copy at the root. Run it with Python 3. On Windows, use the interpreter's full path, because a bare `python` can open the Microsoft Store instead. The mwp hook entries in `~/.claude/settings.json` show the path for this machine.
+The script is `scripts/mwp.py` in this skill, and each project gets its own copy at the root. Run it with Python 3. On Windows, use the interpreter's full path, because a bare `python` can open the Microsoft Store instead. This skill's hook entries in `~/.claude/settings.json` show the path for this machine.
 
 | Command | Does |
 |---|---|

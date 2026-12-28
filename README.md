@@ -1,4 +1,4 @@
-# mwp
+# workspace
 
 A [Claude Code](https://claude.com/claude-code) skill for project workspaces. The folders hold the shared context, so any model, in any session, can pick up where the last one stopped and keep the same direction.
 
@@ -49,7 +49,7 @@ If the quote isn't in that file, word for word, the check fails. Statements mark
 ### 1. Clone it into your skills folder
 
 ```
-git clone https://github.com/alvaroencina/mwp.git ~/.claude/skills/mwp
+git clone https://github.com/alvaroencina/workspace.git ~/.claude/skills/workspace
 ```
 
 ### 2. Register the hooks
@@ -70,7 +70,7 @@ Merge these entries into `hooks` in `~/.claude/settings.json`. If an event alrea
           {
             "type": "command",
             "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/mwp/scripts/hook.py"],
+            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
             "timeout": 15
           }
         ]
@@ -83,7 +83,7 @@ Merge these entries into `hooks` in `~/.claude/settings.json`. If an event alrea
           {
             "type": "command",
             "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/mwp/scripts/hook.py"],
+            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
             "timeout": 15
           }
         ]
@@ -96,7 +96,7 @@ Merge these entries into `hooks` in `~/.claude/settings.json`. If an event alrea
           {
             "type": "command",
             "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/mwp/scripts/hook.py"],
+            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
             "timeout": 15
           }
         ]
@@ -108,7 +108,7 @@ Merge these entries into `hooks` in `~/.claude/settings.json`. If an event alrea
           {
             "type": "command",
             "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/mwp/scripts/hook.py"],
+            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
             "timeout": 15
           }
         ]
@@ -118,14 +118,14 @@ Merge these entries into `hooks` in `~/.claude/settings.json`. If an event alrea
 }
 ```
 
-The hooks are global so they also work when a session starts in a parent folder. Outside MWP projects they have almost nothing to do, but each one still adds about 0.15 seconds per call.
+The hooks are global so they also work when a session starts in a parent folder. Outside workspace projects they have almost nothing to do, but each one still adds about 0.15 seconds per call.
 
 ## Use
 
 In Claude Code:
 
 ```
-/mwp my-project A short description
+/workspace my-project A short description
 ```
 
 1. **Build the idea.** The model asks one question at a time and fills in `stages/00_idea/`.
@@ -161,6 +161,8 @@ You choose the level with the model while building the idea, and approve it like
     └── 90_archive/           previous approved versions
 ```
 
+`mwp` stands for Model Workspace Protocol, from the paper in [Credits](#credits). It was this skill's first name, and the project files keep it so existing projects still work.
+
 Each project gets its own copy of `mwp.py`, so the checks don't depend on the skill once the project exists. Only adding optional documents does. Outside Claude Code, run `python mwp.py status` to see where things stand and `python mwp.py approve` to approve from a terminal.
 
 [`SKILL.md`](SKILL.md) has the full specification, and [`references/security.md`](references/security.md) the security levels.
@@ -174,8 +176,8 @@ Each project gets its own copy of `mwp.py`, so the checks don't depend on the sk
 
 ## Update or uninstall
 
-- **Update:** run `git pull` in `~/.claude/skills/mwp`. Existing projects keep the copy of `mwp.py` they were created with.
-- **Uninstall:** remove the four hook entries from `settings.json`, then delete `~/.claude/skills/mwp` and `~/.claude/mwp-state`. Your projects aren't affected.
+- **Update:** run `git pull` in `~/.claude/skills/workspace`. Existing projects keep the copy of `mwp.py` they were created with.
+- **Uninstall:** remove the four hook entries from `settings.json`, then delete `~/.claude/skills/workspace` and `~/.claude/mwp-state`. Your projects aren't affected.
 
 ## Tests
 

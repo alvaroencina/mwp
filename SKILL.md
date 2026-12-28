@@ -96,7 +96,7 @@ Every statement in these documents needs an ID and a source:
 ## Approvals
 
 1. Show the user the document, and point out the `source: user` items and deferred questions.
-2. Run `request <document>` and ask the user to reply **`approve`**. When several are waiting, that approves everything requested in this session; `approve <document>` and `approve all` also work.
+2. Run `request <document>` and ask the user to reply **`approve`** (`aprobado` and `approuvé` also work). When several are waiting, that approves everything requested in this session; `approve <document>` and `approve all` also work.
 3. A hook records the approval from the user's own message. Check the confirmation before continuing.
 
 Only an explicit reply counts. If the user says "looks good" or "approve, but change X", nothing is recorded: make the change if there is one, request again, and ask for a clear answer. Never write to `approvals.json`, and never describe something as approved or closed before the script confirms it.

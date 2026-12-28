@@ -650,18 +650,19 @@ def resolve(name, options):
     return found[0] if len(found) == 1 else None
 
 
-REPLY = re.compile(r"(?:approved?|aprobad[oa]|apruebo|aprobar)(?:\s+(\S+))?\s*[.!]*", re.I)
+REPLY = re.compile(r"(?:approved?|aprobad[oa]|apruebo|aprobar|approuvée?|(?:j['\u2019])?approuve)(?:\s+(\S+))?\s*[.!]*", re.I)
 
 
 def approval_reply(prompt, pending, requested):
     """Documents this exact reply approves, or None if it isn't an explicit approval."""
-    match = REPLY.fullmatch(prompt.strip())
+    import unicodedata
+    match = REPLY.fullmatch(unicodedata.normalize("NFC", prompt.strip()))  # é can arrive as two characters
     if not match:
         return None
     target = (match.group(1) or "").rstrip(".!")
     if not target:
         return [d for d in pending if d in requested]
-    if target.lower() in ("all", "todo", "todos"):
+    if target.lower() in ("all", "todo", "todos", "tout", "tous"):
         return list(pending)
     one = resolve(target, pending)
     return [one] if one else []
@@ -1287,7 +1288,7 @@ def on_pre_tool(data, session):
             return deny("only the user approves. Run request, then ask them to reply approve")
         if not root:
             return {}
-        if LAUNCHES_CLAUDE.search(command.replace("\\", "/")) and re.search(r"\b(?:approv|aprob|aprueb)", command, re.I):
+        if LAUNCHES_CLAUDE.search(command.replace("\\", "/")) and re.search(r"\b(?:approu?v|aprob|aprueb)", command, re.I):
             return deny("an approval must come from the user's own message")
         reason = blocked_command(command, bool(load_approvals(root)["gate_opened"]),
                                  relative(root, data.get("cwd") or root))

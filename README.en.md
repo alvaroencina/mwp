@@ -72,6 +72,16 @@ If you registered the hooks by hand in an earlier version, remove those four ent
 
 The hooks are global so they also work when a session starts in a parent folder. Outside workspace projects they have almost nothing to do, but on Windows each one still adds about 0.3 seconds per call.
 
+### Update
+
+```
+git -C ~/.claude/skills/workspace pull
+```
+
+Your existing projects keep their own copy of `workspace.py`. To give them the new one, copy it yourself from `scripts/workspace.py`; approvals still hold.
+
+Since version 2.8 the old names are no longer recognized: `mwp.json`, `mwp.py`, `.mwp-delete` and `stages/20_stages/`. Before updating, change them to `workspace.json`, `workspace.py`, `.workspace-delete` and `stages/20_build/`, and correct the paths that mention them. Documents whose name, path or text changes need your approval again. Version 2.7 still reads both sets of names.
+
 ## Use
 
 In Claude Code:
@@ -89,6 +99,14 @@ In Claude Code:
 To resume later, open a session in the project. The model gets a short brief with the phase, open questions and next step.
 
 The idea documents grow, and much of them is sources. So the model resumes with `workspace.py idea`, which prints them without the sources, and opens the full document only to edit or check it. Every decision is kept with its date in `decisions.md`, which is not read at the start.
+
+### Bring in a project that already exists
+
+Ask in your own words: "bring `my-folder` into a workspace". The model takes an inventory, proposes a map of what goes to each stage and waits for your approval. Then it copies the material and compares each copy with its original, which is never changed. What already works becomes the first approved version. Credentials, personal data and data the program generates stay where they are.
+
+### Check that the work can be resumed
+
+Ask it to "run the cold start test". An agent with no memory reads only the project's files and says what the project is, what phase it is in, what comes next and how to check that step is done. If it has to guess, the file responsible gets fixed. Run it after bringing in a project or after a large change, not every session.
 
 ### Where to keep your projects
 
@@ -159,7 +177,7 @@ You choose the level with the model while building the idea, and approve it like
 
 Each project gets its own copy of `workspace.py`, so the checks don't depend on the skill once the project exists. Only adding optional documents does. Outside Claude Code, run `python workspace.py status` to see where things stand and `python workspace.py approve` to approve from a terminal.
 
-[`SKILL.md`](SKILL.md) has the full specification, and [`references/security.md`](references/security.md) the security levels.
+[`SKILL.md`](SKILL.md) has the full specification. The guides are in `references/`: [security levels](references/security.md), [bringing in an existing project](references/adopt.md) and the [cold start test](references/cold-start.md).
 
 ## Limits
 
@@ -170,7 +188,8 @@ Each project gets its own copy of `workspace.py`, so the checks don't depend on 
 - Before publishing, the script looks for secrets, but only in common key formats. It also can't tell whether a repository is public or private.
 - The approval log protects against model mistakes, not deliberate forgery.
 - Work with one session at a time in each project. Claude Code can give each background session its own copy (a worktree), and new context would be left there. New projects turn that off, so two sessions at once could overwrite each other's changes. Claude Code reads that setting from the folder where you open the session, so open background sessions inside the project, or add the setting to the parent folder.
-- The hooks match shell commands by text. An unusual one can get past them, and a harmless one that mentions a blocked command can be stopped.
+- The hooks match shell commands by text. An unusual one can get past them, and a harmless one that mentions a blocked command can be stopped. They also can't see what a script the model runs does inside.
+- The guide for bringing in a project was rehearsed on a small one, up to the approvals. It has not been used from start to finish yet.
 
 ## Tests
 
@@ -186,6 +205,8 @@ The core idea, using folder structure to give agents their context, with numbere
 > Jake Van Clief and David McDermott. *Interpretable Context Methodology: Folder Structure as Agentic Architecture*. 2026. [arXiv:2603.16021](https://arxiv.org/abs/2603.16021). Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 This skill is an independent adaptation for software projects. The source checks, recorded approvals, hooks, security levels and publishing to a separate repository are additions, and the authors haven't reviewed or endorsed it.
+
+The cold start test and the 8,000-token warning come from [icm-architect](https://github.com/RinDig/icm-architect), Jake Van Clief's skill for applying that methodology.
 
 ## License
 

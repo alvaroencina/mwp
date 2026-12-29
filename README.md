@@ -70,6 +70,16 @@ Si registraste los hooks a mano en una versión anterior, quita esas cuatro entr
 
 Los hooks son globales para que también funcionen cuando una sesión empieza en una carpeta superior. Fuera de los proyectos de workspace no tienen casi nada que hacer, pero en Windows cada uno agrega unos 0,3 segundos por llamada.
 
+### Actualizar
+
+```
+git -C ~/.claude/skills/workspace pull
+```
+
+Los proyectos que ya tienes conservan su copia de `workspace.py`. Para que usen la nueva, cópiala tú desde `scripts/workspace.py`; las aprobaciones se mantienen.
+
+Desde la versión 2.8 ya no se reconocen los nombres antiguos: `mwp.json`, `mwp.py`, `.mwp-delete` y `stages/20_stages/`. Antes de actualizar, cámbialos por `workspace.json`, `workspace.py`, `.workspace-delete` y `stages/20_build/`, y corrige las rutas que los mencionan. Los documentos que cambien de nombre, de ruta o de texto se aprueban de nuevo. La versión 2.7 todavía lee ambos nombres.
+
 ## Uso
 
 En Claude Code:
@@ -87,6 +97,14 @@ En Claude Code:
 Para retomar más adelante, abre una sesión en el proyecto. El modelo recibe un resumen breve con la fase, las preguntas abiertas y el próximo paso.
 
 Los documentos de la idea crecen, y buena parte son fuentes. Por eso el modelo retoma con `workspace.py idea`, que los muestra sin ellas, y abre el documento completo solo para editarlo o comprobar algo. Todas las decisiones quedan con su fecha en `decisions.md`, que no se lee al empezar.
+
+### Traer un proyecto que ya existe
+
+Pídelo con tus palabras: «trae `mi-carpeta` a un workspace». El modelo hace un inventario, te propone un mapa de qué va a cada etapa y espera tu aprobación. Luego copia el material y compara cada copia con su original, que nunca se modifica. Lo que ya funciona pasa a ser la primera versión aprobada. Las credenciales, los datos personales y los que genera el programa se quedan donde están.
+
+### Comprobar que se puede retomar
+
+Pide «haz la prueba de arranque en frío». Un agente sin memoria lee solo los archivos del proyecto y dice qué es, en qué fase está, qué sigue y cómo se comprueba que ese paso terminó. Si tiene que adivinar, se corrige el archivo responsable. Conviene hacerla después de traer un proyecto o de un cambio grande, no en cada sesión.
 
 ### Dónde guardar los proyectos
 
@@ -157,7 +175,7 @@ Eliges el nivel con el modelo mientras construyen la idea, y lo apruebas como cu
 
 Cada proyecto recibe su propia copia de `workspace.py`, así que las comprobaciones no dependen del skill una vez creado el proyecto. Solo lo necesitas para agregar documentos opcionales. Fuera de Claude Code, ejecuta `python workspace.py status` para ver en qué está el proyecto y `python workspace.py approve` para aprobar desde una terminal.
 
-La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seguridad en [`references/security.md`](references/security.md), ambos en inglés.
+La especificación completa está en [`SKILL.md`](SKILL.md). Las guías están en `references/`: [niveles de seguridad](references/security.md), [traer un proyecto existente](references/adopt.md) y [prueba de arranque en frío](references/cold-start.md). Todo eso está en inglés.
 
 ## Límites
 
@@ -168,7 +186,8 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 - Antes de publicar se buscan secretos, pero solo con formatos de clave comunes. El script tampoco puede saber si un repositorio es público o privado.
 - El registro de aprobaciones protege contra errores del modelo, no contra una falsificación deliberada.
 - Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios. Claude Code lee ese ajuste de la carpeta donde abres la sesión: si trabajas en segundo plano, ábrela dentro del proyecto o agrega el ajuste a la carpeta superior.
-- Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten, y uno inofensivo que mencione un comando bloqueado puede quedar detenido.
+- Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten, y uno inofensivo que mencione un comando bloqueado puede quedar detenido. Tampoco ven lo que hace por dentro un script que el modelo ejecuta.
+- La guía para traer un proyecto se ensayó con uno pequeño, hasta antes de las aprobaciones. Todavía no se ha usado de principio a fin.
 
 ## Pruebas
 
@@ -184,6 +203,8 @@ La idea central, usar la estructura de carpetas para darles contexto a los agent
 > Jake Van Clief y David McDermott. *Interpretable Context Methodology: Folder Structure as Agentic Architecture*. 2026. [arXiv:2603.16021](https://arxiv.org/abs/2603.16021). Publicado con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Este skill es una adaptación independiente para proyectos de software. La comprobación de fuentes, el registro de aprobaciones, los hooks, los niveles de seguridad y la publicación en un repositorio aparte son agregados propios, y los autores no lo han revisado ni avalado.
+
+La prueba de arranque en frío y el aviso sobre 8000 tokens vienen de [icm-architect](https://github.com/RinDig/icm-architect), el skill de Jake Van Clief para aplicar esa metodología.
 
 ## Licencia
 

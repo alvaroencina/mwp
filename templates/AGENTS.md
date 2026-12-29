@@ -15,6 +15,8 @@ Do this at the start of every session, whatever model or tool you are:
 
 <!-- Build, test, lint and run commands. Only the ones that exist. -->
 
+Workspace commands, all through `python workspace.py`: `status`, `idea`, `request <document>` (asks for approval; the user replies `approve`), `validate <feature>` and `promote <feature>`. `--help` lists the rest.
+
 Optional: if the `uso-tokens` skill is available, use it with `--project .` when the user asks about usage. It is informational and never affects a contract, approval or validation.
 
 ## Map

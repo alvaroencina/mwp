@@ -1,12 +1,12 @@
 ---
 name: workspace
-description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve, and publishes approved versions to a separate repository. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote, publish, share or resume in a folder containing workspace.json or mwp.json.
+description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve, and publishes approved versions to a separate repository. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote, publish, share or resume in a folder containing workspace.json.
 argument-hint: "<project-name> [description]"
 license: MIT
 compatibility: Needs Python 3, and Git Bash on Windows. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
-  version: "2.7.0"
+  version: "2.8.0"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -59,7 +59,7 @@ Commands find the project from the current folder. Use `--project <dir>` before 
     └── 90_archive/           previous approved versions
 ```
 
-Projects created before version 2.2 have `mwp.json`, `mwp.py` and `.mwp-delete` instead. Both sets of names work: use the ones the project has, and don't rename them, because approvals are tied to the file name. In the same way, projects created before version 2.6.2 call the build folder `20_stages`. It still works; don't rename it by hand.
+A project with `mwp.json` or `stages/20_stages/` predates 2.8 and has to be migrated first; version 2.7.0 of this skill still reads it.
 
 Every project has all of these stages. What scales is the content: a small project may have one page of research and one feature.
 
@@ -87,6 +87,8 @@ Claude Code reads `worktree.bgIsolation` from the folder where the session was o
   ```
 
 Don't list the projects by name or copy their status there: each project already holds its own, and a second copy goes out of date.
+
+To bring in a folder that already has work in it, follow `references/adopt.md`. The original is copied, never changed.
 
 ## Building the idea
 
@@ -187,6 +189,7 @@ After `00_idea/` changes, lab work can continue, but validation and promotion wa
 - **When a decision is made:** add a dated line at the top of `stages/10_context/decisions.md` that points to the document with the detail. If it replaces an earlier one, mark that line "(replaced on YYYY-MM-DD)" instead of deleting it. Put it in `context.md` too only while it affects the current step and no other document holds it.
 - **Projects with their decision history in `context.md`:** offer to move it. Once the user agrees, move every line to `decisions.md` word for word, mark the replaced ones, update the project's `AGENTS.md` rule, and check that no line was lost.
 - **End:** add an entry at the top of `session_log.md` as `## YYYY-MM-DD: title`, with what was done, what failed, what was decided and what's next. Update the phase and next steps in `context.md`, and remove what is done: it holds only what is current.
+- **Cold start test:** to check that a model with no memory can resume from the files alone, follow `references/cold-start.md`. Use it after adopting or migrating a project, or when a session resumed badly.
 - **Resume size:** if `status` says it is above 8,000 tokens, tell the user and propose moving detail out of the heaviest files or shortening `context.md`. It is an estimate and blocks nothing; never cut an approved document without asking. A project whose `AGENTS.md` still asks to read every document in `00_idea/` can be moved to `idea` by updating its `workspace.py` copy and that step, once the user agrees.
 
 ## What the checks can't do

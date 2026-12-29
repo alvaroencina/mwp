@@ -27,15 +27,13 @@ from pathlib import Path
 
 # argparse, shutil, subprocess and tempfile are imported where used: hooks run around every tool call.
 
-# The first name is the current one. The others belong to projects created before the skill was renamed.
-CONFIGS = ("workspace.json", "mwp.json")
-SCRIPTS = ("workspace.py", "mwp.py")
-DELETE_LISTS = (".workspace-delete", ".mwp-delete")
+CONFIG = "workspace.json"
+SCRIPT = "workspace.py"
+DELETE_LIST = ".workspace-delete"
 
 IDEA = "stages/00_idea"
 CONTEXT = "stages/10_context"
 BUILD = "stages/20_build"
-OLD_BUILD = "stages/20_stages"  # its name in projects created before version 2.6.2
 RESEARCH = BUILD + "/21_research"
 LAB = BUILD + "/22_lab"
 VALIDATION = BUILD + "/23_validation"
@@ -83,7 +81,7 @@ DEFAULT_TRIGGERS = {
 SECRET_PATTERNS = [r"AKIA[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"gh[pousr]_[A-Za-z0-9]{36}",
                    r"sk-ant-[A-Za-z0-9_-]{20,}", r"xox[abprs]-[A-Za-z0-9-]{10,}"]
 SKIP = {"node_modules", ".venv", "venv", "__pycache__", ".git", ".pytest_cache", "_notes", ".gitkeep",
-        *DELETE_LISTS}
+        DELETE_LIST}
 MIN_QUOTE = 12
 FIRST_LOG_REMINDER = 3  # unlogged edits before the first reminder, so tiny fixes stay quiet
 LOG_REMINDER_EDITS = 15  # after the first reminder, wait for this many more edits
@@ -286,19 +284,9 @@ def find_root(start):
     except (OSError, ValueError):
         return None
     for folder in [start, *start.parents]:
-        if (folder / "stages").is_dir() and any((folder / n).is_file() for n in CONFIGS):
+        if (folder / "stages").is_dir() and (folder / CONFIG).is_file():
             return folder
     return None
-
-
-def local(root, text):
-    """A path, or text with paths, using this project's name for the build folder."""
-    old = (root / APPROVALS.replace(BUILD, OLD_BUILD)).is_file() and not (root / APPROVALS).is_file()
-    return text.replace(BUILD, OLD_BUILD) if old else text
-
-
-def config_name(root):
-    return next((n for n in CONFIGS if (root / n).is_file()), CONFIGS[0])
 
 
 def relative(root, path):
@@ -336,24 +324,24 @@ def matches(rel, pattern):
 
 
 def load_config(root):
-    name = config_name(root)
     try:
-        data = json.loads(read(root / name))
+        data = json.loads(read(root / CONFIG))
     except ValueError as e:
-        raise Problem(f"{name} is not valid JSON: {e}")
+        raise Problem(f"{CONFIG} is not valid JSON: {e}")
     if not isinstance(data, dict):
-        raise Problem(f"{name} must be an object")
+        raise Problem(f"{CONFIG} must be an object")
     return data
 
 
 def load_approvals(root):
-    data = {"pending": {}, "approvals": [], "gate_opened": None, "released": None, "published": [], "statements": {}}
-    path = root / local(root, APPROVALS)
+    data = {"pending": {}, "approvals": [], "gate_opened": None, "released": None, "published": [], "statements": {},
+            "promoted": {}}
+    path = root / APPROVALS
     if path.exists():
         try:
             data.update(json.loads(read(path)))
         except ValueError as e:
-            raise Problem(f"{local(root, APPROVALS)} is not valid JSON: {e}")
+            raise Problem(f"{APPROVALS} is not valid JSON: {e}")
     return data
 
 
@@ -361,12 +349,12 @@ def load_approvals(root):
 
 def documents(root, opened):
     """Every contract that must be valid and approved at this point in the project."""
-    docs = [config_name(root), PRD, ARC, IDEA + "/context.md", CONTEXT + "/context.md"]
+    docs = [CONFIG, PRD, ARC, IDEA + "/context.md", CONTEXT + "/context.md"]
     docs += [p.relative_to(root).as_posix() for p in sorted((root / IDEA).rglob("*"))
              if p.is_file() and p.name != ".gitkeep"]
     if opened:
-        docs += [local(root, rel) for rel in (*STAGE_CONTEXTS, TESTS + "/validation_rules.md")]
-        docs += [p.relative_to(root).as_posix() for p in sorted((root / local(root, CONTRACTS) / "schemas").glob("*.json"))]
+        docs += [*STAGE_CONTEXTS, TESTS + "/validation_rules.md"]
+        docs += [p.relative_to(root).as_posix() for p in sorted((root / CONTRACTS / "schemas").glob("*.json"))]
     return list(dict.fromkeys(docs))
 
 
@@ -468,7 +456,7 @@ def source_error(root, rel, source):
         return 'source must be user, or a file path followed by an exact "quote"'
     name, quote = match.groups()
     target = relative(root, root / name)
-    citable = target and target.startswith((CONTEXT + "/raw_inputs/", local(root, RESEARCH) + "/references/"))
+    citable = target and target.startswith((CONTEXT + "/raw_inputs/", RESEARCH + "/references/"))
     if target == PRD:
         citable = rel != PRD
     elif target == ARC:
@@ -719,14 +707,14 @@ def check_document(root, rel):
     path = root / rel
     if not path.is_file():
         return ["file is missing"]
-    if rel == config_name(root):
+    if rel == CONFIG:
         return config_errors(root)
     if path.suffix == ".json":
         try:
             data = json.loads(read(path))
         except ValueError as e:
             return [f"not valid JSON: {e}"]
-        if rel.startswith(local(root, CONTRACTS) + "/schemas/"):
+        if rel.startswith(CONTRACTS + "/schemas/"):
             return schema_errors(data)
         return policy_errors(data) if path.name == "policy.json" else []
     if path.suffix != ".md":
@@ -884,7 +872,7 @@ def record(root, names, message, session):
             approved.append(rel)
         else:
             changed.append(rel)
-    write_json(root / local(root, APPROVALS), log)
+    write_json(root / APPROVALS, log)
     return approved, changed
 
 
@@ -914,7 +902,7 @@ def choose(name, publishing, root, waiting):
 
     `waiting` holds the documents each project requested in this session; `root` is the current project."""
     def pending(project):
-        return [d for d in load_approvals(project)["pending"] if d != local(project, PUBLISH_REPORT)]
+        return [d for d in load_approvals(project)["pending"] if d != PUBLISH_REPORT]
 
     named = [project for project in waiting if name and project.name.lower() == name.lower()]
     if named:
@@ -946,7 +934,7 @@ def cmd_init(args):
     target, templates = Path(args.dir).resolve(), Path(__file__).resolve().parent.parent / "templates"
     if not templates.is_dir():
         raise Problem("init needs the skill's copy of the script, which has the templates")
-    for name in ("AGENTS.md", "CLAUDE.md", "context.md", *CONFIGS, *SCRIPTS, "stages"):
+    for name in ("AGENTS.md", "CLAUDE.md", "context.md", CONFIG, SCRIPT, "stages"):
         if (target / name).exists():
             raise Problem(f"{target / name} already exists; nothing was changed")
     name = args.name or target.name
@@ -957,10 +945,10 @@ def cmd_init(args):
     files[CONTEXT + "/plans/_template.md"] = read(templates / "plan.md")
     files[CONTEXT + "/raw_inputs/.gitkeep"] = files[CONTRACTS + "/schemas/.gitkeep"] = ""
     create(target, {k: v.replace("{{NAME}}", name) for k, v in files.items()})
-    write_json(target / CONFIGS[0], {"name": name, "security": {"level": "", "reason": ""}, "test_commands": [],
+    write_json(target / CONFIG, {"name": name, "security": {"level": "", "reason": ""}, "test_commands": [],
                                      "data_contracts": [], "required_files": [], "triggers": DEFAULT_TRIGGERS})
-    write_json(target / local(target, APPROVALS), {"pending": {}, "approvals": [], "gate_opened": None})
-    shutil.copyfile(__file__, target / SCRIPTS[0])
+    write_json(target / APPROVALS, {"pending": {}, "approvals": [], "gate_opened": None})
+    shutil.copyfile(__file__, target / SCRIPT)
     say_project(target)
     print(f"Created {name}. Next: build {IDEA}/ with the user.")
     if not keep_one_folder(target / ".claude" / "settings.json"):
@@ -1013,9 +1001,9 @@ def cmd_contracts(root, args):
     for rel in missing:  # approved before baselines were kept, or by an older copy of the script
         keep_baseline(root, log, rel, result[rel]["sha256"])
     if missing:
-        write_json(root / local(root, APPROVALS), log)
+        write_json(root / APPROVALS, log)
     failed = unmet(result)
-    write_json(root / local(root, CONTRACT_REPORT), {"passed": not failed, "documents": result})
+    write_json(root / CONTRACT_REPORT, {"passed": not failed, "documents": result})
     print(f"{'FAILED' if failed else 'PASSED'}: {len(result) - len(failed)} of {len(result)} contracts valid and approved")
     return 1 if failed else 0
 
@@ -1100,7 +1088,7 @@ def mark_pending(root, names):
     log = load_approvals(root)
     for rel in names:
         log["pending"][rel] = {"sha256": digest(root / rel), "at": now()}
-    write_json(root / local(root, APPROVALS), log)
+    write_json(root / APPROVALS, log)
     say_project(root)
     for rel in names:
         print(f"[workspace] awaiting approval: {rel}")
@@ -1114,7 +1102,7 @@ def cmd_approve(root, args):
         print("Nothing is awaiting approval.")
     for rel in list(pending):
         question = f"Approve {rel}?"
-        if rel == local(root, PUBLISH_REPORT) and (root / rel).is_file():
+        if rel == PUBLISH_REPORT and (root / rel).is_file():
             report = json.loads(read(root / rel))
             question = f"Publish {report['version']} to {report['repository']}?"
         if input(f"{question} [y/N] ").strip().lower() in ("y", "yes", "s", "si", "sí"):
@@ -1136,15 +1124,17 @@ def cmd_unlock(root, args):
                                              "before release\n  - source: user -->\n")
     for folder in (RESEARCH + "/references", RESEARCH + "/outputs", TESTS + "/tests", ARCHIVE):
         files[folder + "/.gitkeep"] = ""
-    create(root, {local(root, rel): local(root, text) for rel, text in files.items()})
+    create(root, files)
     log["gate_opened"] = now()
-    write_json(root / local(root, APPROVALS), log)
+    write_json(root / APPROVALS, log)
     context = root / "context.md"
     if context.is_file():  # replaces only the untouched template lines
         text = read(context).replace(
-            "Building `stages/00_idea/` with the user.", "Idea approved. Preparing the stage contracts.").replace(
-            "- Complete and approve every document in `stages/00_idea/`.",
-            "- Complete `validation_rules.md` with the user and approve the stage contracts.\n- Start research.")
+            "Building `stages/00_idea/` with the user.", "Idea approved. Preparing the stage contracts.")
+        text = re.sub(r"^- Complete and approve every document in `stages/00_idea/`.*(?:\n- Choose the security level.*)?"
+                      r"(?:\n- Approve everything with `workspace\.py request all`.*)?",
+                      "- Complete `validation_rules.md` with the user and approve the stage contracts.\n- Start research.",
+                      text, flags=re.M)
         context.write_text(text, encoding="utf-8", newline="\n")
     say_project(root)
     print("Research, lab, validation and output are open. Next: complete validation_rules.md with the user, "
@@ -1154,16 +1144,16 @@ def cmd_unlock(root, args):
 
 def assemble(root, feature):
     """Files of the candidate version: current output, plus the feature, minus its deletions."""
-    folder = root / local(root, LAB) / feature
+    folder = root / LAB / feature
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", feature) or not folder.is_dir():
-        raise Problem(f"feature not found: {local(root, LAB)}/{feature}")
+        raise Problem(f"feature not found: {LAB}/{feature}")
     if (folder / "context.md").exists():
         raise Problem("a feature can't have a context.md at its root; that name belongs to the output stage")
     changes, files = product_files(folder), product_files(root / OUTPUT)
-    deletions = [x.strip().replace("\\", "/") for n in DELETE_LISTS if (folder / n).exists()
-                 for x in read(folder / n).splitlines() if x.strip()]
+    listed = folder / DELETE_LIST
+    deletions = [x.strip().replace("\\", "/") for x in read(listed).splitlines() if x.strip()] if listed.exists() else []
     if not changes and not deletions:
-        raise Problem(f"{local(root, LAB)}/{feature} has nothing to promote")
+        raise Problem(f"{LAB}/{feature} has nothing to promote")
     for name in deletions:
         if name not in files:
             raise Problem(f"the delete list names a file that is not in the output: {name}")
@@ -1202,10 +1192,10 @@ def policy_findings(root, files):
 def data_findings(root, files):
     findings = []
     for entry in load_config(root).get("data_contracts", []):
-        name, schema = entry["data"], root / local(root, CONTRACTS) / "schemas" / entry["schema"]
+        name, schema = entry["data"], root / CONTRACTS / "schemas" / entry["schema"]
         if name not in files:
             findings.append(f"{name}: data file is missing")
-        elif relative(root / local(root, CONTRACTS) / "schemas", schema) is None or not schema.is_file():
+        elif relative(root / CONTRACTS / "schemas", schema) is None or not schema.is_file():
             findings.append(f"{name}: schema not found: {entry['schema']}")
         else:
             try:
@@ -1227,7 +1217,7 @@ def test_findings(root, files):
         build.mkdir()
         copy_files(files, build)
         for command in config.get("test_commands", []):
-            values = {"{python}": sys.executable, "{tests}": str(root / local(root, TESTS) / "tests")}
+            values = {"{python}": sys.executable, "{tests}": str(root / TESTS / "tests")}
             argv = [re.sub(r"\{python\}|\{tests\}", lambda m: values[m.group(0)], part) for part in command]
             argv[0] = shutil.which(argv[0]) or argv[0]
             shown = " ".join(command)
@@ -1248,7 +1238,7 @@ def test_findings(root, files):
 
 
 def test_manifest(root):
-    return manifest(product_files(root / local(root, TESTS) / "tests"))
+    return manifest(product_files(root / TESTS / "tests"))
 
 
 def cmd_validate(root, args):
@@ -1274,19 +1264,19 @@ def cmd_validate(root, args):
     passed = all(c["passed"] for c in checks)
     if passed and before != {"files": manifest(files), "tests": test_manifest(root)}:
         passed = add("unchanged during tests", ["project files changed while the tests were running"])
-    write_json(root / local(root, VALIDATION_REPORT), {
+    write_json(root / VALIDATION_REPORT, {
         "feature": args.feature, "passed": passed, "at": now(), "checks": checks, **before,
         "contracts": {rel: r["sha256"] for rel, r in result.items()}})
     print(f"{'PASSED' if passed else 'FAILED'}: {args.feature}")
     if passed:
-        mark_pending(root, [local(root, VALIDATION_REPORT)])
+        mark_pending(root, [VALIDATION_REPORT])
         print("Ask the user to reply approve to authorize this tested version for release.")
     return 0 if passed else 1
 
 
 def cmd_promote(root, args):
     import shutil
-    path = root / local(root, VALIDATION_REPORT)
+    path = root / VALIDATION_REPORT
     if not path.is_file():
         raise Problem("there is no validation report; run validate first")
     report = json.loads(read(path))
@@ -1300,7 +1290,7 @@ def cmd_promote(root, args):
             or report["contracts"] != {rel: r["sha256"] for rel, r in result.items()}:
         raise Problem("files changed after they were tested; validate again")
     latest = {a["document"]: a["sha256"] for a in load_approvals(root)["approvals"]}
-    if latest.get(local(root, VALIDATION_REPORT)) != digest(path):
+    if latest.get(VALIDATION_REPORT) != digest(path):
         raise Problem("the user has not approved this tested version yet")
 
     output, staged = root / OUTPUT, root / "stages" / ".30_output.new"
@@ -1329,8 +1319,9 @@ def cmd_promote(root, args):
     if not had_version:
         shutil.rmtree(archived, ignore_errors=True)
     log = load_approvals(root)
+    log["promoted"][args.feature] = fingerprint(product_files(root / LAB / args.feature))
     log["released"] = {"feature": args.feature, "sha256": fingerprint(product_files(output)), "at": now()}
-    write_json(root / local(root, APPROVALS), log)
+    write_json(root / APPROVALS, log)
     say_project(root)
     print(f"Promoted {args.feature}: {len(files)} files in {OUTPUT}/")
     if had_version:
@@ -1383,11 +1374,11 @@ def cmd_publish(root, args):
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", version) or ".." in version or version.endswith((".", ".lock")):
         raise Problem(f"not a usable version name: {version}")
     if "publish" not in config:
-        raise Problem(f'no destination yet. Add "publish": {{"repository": "<address>"}} to {config_name(root)} '
+        raise Problem(f'no destination yet. Add "publish": {{"repository": "<address>"}} to {CONFIG} '
                       "and request approval")
-    destination = check_contracts(root)[config_name(root)]
+    destination = check_contracts(root)[CONFIG]
     if destination["errors"] or not destination["approved"]:
-        raise Problem(f"{config_name(root)} holds the destination, and it is not valid and approved")
+        raise Problem(f"{CONFIG} holds the destination, and it is not valid and approved")
     repository, branch = config["publish"]["repository"], config["publish"].get("branch", "main")
     own = run_git(root, "config", "--get-regexp", r"^remote\..*url$", check=False).splitlines()
     if same_address(repository) in [same_address(line.split(" ", 1)[1]) for line in own if " " in line]:
@@ -1430,12 +1421,12 @@ def cmd_publish(root, args):
                   "author": f"{author['GIT_AUTHOR_NAME']} <{author['GIT_AUTHOR_EMAIL']}>",
                   "tree": run_git(clone, "write-tree"), **kinds}
 
-        path = root / local(root, PUBLISH_REPORT)
+        path = root / PUBLISH_REPORT
         latest = {a["document"]: a["sha256"] for a in log["approvals"]}
-        if not path.is_file() or json.loads(read(path)) != report or latest.get(local(root, PUBLISH_REPORT)) != digest(path):
+        if not path.is_file() or json.loads(read(path)) != report or latest.get(PUBLISH_REPORT) != digest(path):
             write_json(path, report)
             preview(report, files)
-            mark_pending(root, [local(root, PUBLISH_REPORT)])
+            mark_pending(root, [PUBLISH_REPORT])
             print("Nothing was uploaded. Show the user this preview and ask them to reply: publicar, publish or publier")
             return 0
         run_git(clone, "commit", "-q", "-m", f"{config['name']} {version}", env=author)
@@ -1445,7 +1436,7 @@ def cmd_publish(root, args):
     log = load_approvals(root)  # read again: the upload can take a while
     log["published"].append({"version": version, "repository": repository, "branch": branch, "commit": commit,
                              "sha256": fingerprint(files), "at": now()})
-    write_json(root / local(root, APPROVALS), log)
+    write_json(root / APPROVALS, log)
     say_project(root)
     print(f"Published {version}: {len(files)} files to {repository} ({branch})")
     return 0
@@ -1472,9 +1463,13 @@ def section(text, title):
 
 
 def features(root):
-    current, names = manifest(product_files(root / OUTPUT)), []
-    for folder in sorted((root / local(root, LAB)).glob("*/")) if (root / local(root, LAB)).is_dir() else []:
-        changes = manifest(product_files(folder))
+    """Lab folders with pending work: not in the output, and not the version that was promoted."""
+    current, names, promoted = manifest(product_files(root / OUTPUT)), [], load_approvals(root)["promoted"]
+    for folder in sorted((root / LAB).glob("*/")) if (root / LAB).is_dir() else []:
+        files = product_files(folder)
+        changes = manifest(files)
+        if files and promoted.get(folder.name) == fingerprint(files):
+            continue
         if not changes or any(current.get(n) != h for n, h in changes.items()):
             names.append(folder.name)
     return names
@@ -1507,7 +1502,7 @@ def resume_size(root, text):
     sizes = [(round(len(text) / CHARS_PER_TOKEN), "this brief")]
     agents = root / "AGENTS.md"
     rules = agents.read_text(encoding="utf-8", errors="replace") if agents.is_file() else ""
-    stripped = idea_documents(root) if re.search(r"(?:workspace|mwp)\.py idea\b", rules) else []
+    stripped = idea_documents(root) if re.search(r"workspace\.py idea\b", rules) else []
     for path in paths:
         try:
             content = path.read_text(encoding="utf-8", errors="replace")
@@ -1536,7 +1531,7 @@ def brief(root):
     pending = [rel for rel, p in log["pending"].items() if (root / rel).is_file() and digest(root / rel) == p["sha256"]]
     if pending:
         lines.append("Waiting for the user's reply: " + ", ".join(
-            rel + (" (reply publicar)" if rel == local(root, PUBLISH_REPORT) else "") for rel in pending))
+            rel + (" (reply publicar)" if rel == PUBLISH_REPORT else "") for rel in pending))
     for rel in result:
         if rel.endswith(".md") and (root / rel).is_file():
             for s in agreed(root / rel):
@@ -1553,7 +1548,9 @@ def brief(root):
         context = read(root / "context.md")
         for title in ("Current phase", "Next steps"):
             if section(context, title):
-                lines.append(f"{title}, from context.md:\n{section(context, title)[:600]}")
+                text = section(context, title)
+                more = "" if len(text) <= 600 else " [...] The rest is in context.md"
+                lines.append(f"{title}, from context.md:\n{text[:600]}{more}")
     log_path = root / CONTEXT / "session_log.md"
     entries = re.split(r"^(?=## )", read(log_path), flags=re.M)[1:] if log_path.is_file() else []
     lines.append("Last session entry:\n" + (entries[0].strip()[:1200] if entries else "none yet"))
@@ -1595,7 +1592,7 @@ def cmd_idea(root, args):
 # --- hooks ---------------------------------------------------------------------------
 
 def state_dir():
-    return Path(os.environ.get("MWP_STATE_DIR") or Path.home() / ".claude" / "mwp-state")
+    return Path(os.environ.get("WORKSPACE_STATE_DIR") or Path.home() / ".claude" / "workspace-state")
 
 
 class Session:
@@ -1637,7 +1634,7 @@ class Session:
             requested = {e["value"] for e in self.of(root, "requested")}
             try:
                 docs = [d for d in load_approvals(root)["pending"]
-                        if d in requested and (d == local(root, PUBLISH_REPORT)) is publishing]
+                        if d in requested and (d == PUBLISH_REPORT) is publishing]
             except (Problem, OSError, ValueError):  # one unreadable project must not stop an approval in another
                 continue
             if docs:
@@ -1698,7 +1695,7 @@ def on_prompt(data, session):
         notes.append("That reply matched no document requested in this session, so nothing was approved. "
                      "Ask the user which one they mean.")
     pending = load_approvals(root)["pending"]
-    if pending.pop(local(root, PUBLISH_REPORT), None):
+    if pending.pop(PUBLISH_REPORT, None):
         notes.append("A publication preview is waiting. Only the user's reply `publicar`, `publish` or `publier` "
                      "confirms it; `approve` does not.")
     if pending:
@@ -1724,12 +1721,12 @@ def on_post_tool(data, session):
     tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
     if tool in ("Bash", "PowerShell"):
         output = "\n".join(all_strings(data.get("tool_response")))
-        found = re.search(r"^\[(?:workspace|mwp)\] project: (.+?)\s*$", output, flags=re.M)
+        found = re.search(r"^\[workspace\] project: (.+?)\s*$", output, flags=re.M)
         root = find_root(found.group(1)) if found else None
         if not root:
             return {}
         text = session.enter(root)
-        for rel in re.findall(r"^\[(?:workspace|mwp)\] awaiting approval: (.+?)\s*$", output, flags=re.M):
+        for rel in re.findall(r"^\[workspace\] awaiting approval: (.+?)\s*$", output, flags=re.M):
             session.add("requested", root, rel)
         return context_output("PostToolUse", text)
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
@@ -1752,7 +1749,7 @@ def stale_artifacts(root, session):
         config = {}
     triggers = {**DEFAULT_TRIGGERS, **(config.get("triggers") or {})}
     security = next((d for d in (IDEA + "/security/secure_design.md", IDEA + "/secure_design.md")
-                     if (root / d).is_file()), config_name(root))
+                     if (root / d).is_file()), CONFIG)
     stale = {}
     for event in session.of(root, "edit"):
         rel = event["value"]
@@ -1773,7 +1770,7 @@ def on_stop(data, session):
     for target, cause in stale_artifacts(root, session).items():
         if target not in reminded:
             session.add("reminded", root, target)
-            what = f"the security level in {target}" if target in CONFIGS else target
+            what = f"the security level in {target}" if target == CONFIG else target
             reasons.append(f"{cause} changed, which may affect {what}. Propose the update to the user, or say in one "
                            "sentence why none is needed.")
     log_rel, unlogged, reminders = CONTEXT + "/session_log.md", 0, 0
@@ -1790,7 +1787,7 @@ def on_stop(data, session):
     return {"decision": "block", "reason": "Workspace reminder.\n- " + "\n- ".join(reasons)}
 
 
-PROTECTED = (APPROVALS, CONTRACT_REPORT, VALIDATION_REPORT, PUBLISH_REPORT, *SCRIPTS)
+PROTECTED = (APPROVALS, CONTRACT_REPORT, VALIDATION_REPORT, PUBLISH_REPORT, SCRIPT)
 GATED = (RESEARCH, LAB, TESTS, OUTPUT)
 WRITES = re.compile(r"(?:^|[\s(;&|'\"])(?:rm|rmdir|del|mv|move|tee|touch|mkdir|truncate|dd|ln|install|ni|ri|rsync|"
                     r"sed\s+(?:-\S+\s+)*-i\S*|git\s+(?:checkout|restore|clean)|"
@@ -1909,9 +1906,8 @@ class Reach:
 
 
 def blocked_path(rel, opened):
-    shown, rel = rel, rel.replace(OLD_BUILD, BUILD)
     if rel in PROTECTED:
-        return f"{shown} is written only by the project's script"
+        return f"{rel} is written only by the project's script"
     if not opened and any(rel == g or rel.startswith(g + "/") for g in GATED):
         return f"every document in {IDEA}/ must be approved by the user before work starts here"
     if (rel.startswith(OUTPUT + "/") and rel != OUTPUT + "/context.md") or rel.startswith(ARCHIVE + "/"):
@@ -1930,7 +1926,7 @@ def blocked_command(command, cwd, visited):
     reach, values = Reach(command, cwd, visited), {}
 
     def judge(root, rel):
-        return blocked_path(local(root, rel), bool(load_approvals(root)["gate_opened"]))
+        return blocked_path(rel, bool(load_approvals(root)["gate_opened"]))
 
     for part in split_command(command):
         part = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: values.get(m.group(1) or m.group(2), m.group()), part)
@@ -1955,8 +1951,8 @@ def blocked_command(command, cwd, visited):
                 reason = judge(root, rel)
                 if reason:
                     return reason
-        script = re.search(rf"(?:>|\btee|-i\S*|\brm|\bmv)\s[^|;]*?({WORD}\b(?:workspace|mwp)\.py)[\"']?\s*$", part)
-        if script and any(rel in SCRIPTS for _, rel in reach.resolve(script.group(1))):
+        script = re.search(rf"(?:>|\btee|-i\S*|\brm|\bmv)\s[^|;]*?({WORD}\bworkspace\.py)[\"']?\s*$", part)
+        if script and any(rel == SCRIPT for _, rel in reach.resolve(script.group(1))):
             return "the project's script is not edited by hand"
         for place in reach.places:
             root = find_root(place)
@@ -1976,7 +1972,7 @@ def on_pre_tool(data, session):
     if tool in ("Bash", "PowerShell"):
         command = tool_input.get("command") or ""
         root = find_root(data.get("cwd") or ".") or session.active()
-        if re.search(r"\b(?:workspace|mwp)\.py\b[^|;&\n]*\s(?:approve|hook)\b", command):
+        if re.search(r"\bworkspace\.py\b[^|;&\n]*\s(?:approve|hook)\b", command):
             return deny("only the user approves. Run request, then ask them to reply approve")
         if root and LAUNCHES_CLAUDE.search(command.replace("\\", "/")) and re.search(r"\b(?:approu?v|aprob|aprueb|publi(?:sh|car|er)\b)", command, re.I):
             return deny("an approval must come from the user's own message")

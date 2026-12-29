@@ -72,6 +72,16 @@ Si vous aviez enregistré les hooks à la main dans une version antérieure, ret
 
 Les hooks sont globaux pour fonctionner aussi quand une session démarre dans un dossier parent. En dehors des projets workspace, ils n'ont presque rien à faire, mais sous Windows chacun ajoute environ 0,3 seconde par appel.
 
+### Mettre à jour
+
+```
+git -C ~/.claude/skills/workspace pull
+```
+
+Vos projets existants gardent leur copie de `workspace.py`. Pour qu'ils utilisent la nouvelle, copiez-la vous-même depuis `scripts/workspace.py` ; les approbations restent valides.
+
+Depuis la version 2.8, les anciens noms ne sont plus reconnus : `mwp.json`, `mwp.py`, `.mwp-delete` et `stages/20_stages/`. Avant la mise à jour, remplacez-les par `workspace.json`, `workspace.py`, `.workspace-delete` et `stages/20_build/`, et corrigez les chemins qui les mentionnent. Les documents dont le nom, le chemin ou le texte change doivent être approuvés de nouveau. La version 2.7 lit encore les deux séries de noms.
+
 ## Utilisation
 
 Dans Claude Code :
@@ -89,6 +99,14 @@ Dans Claude Code :
 Pour reprendre plus tard, ouvrez une session dans le projet. Le modèle reçoit un court résumé avec la phase, les questions ouvertes et la prochaine étape.
 
 Les documents de l'idée grandissent, et les sources y prennent beaucoup de place. Le modèle reprend donc avec `workspace.py idea`, qui les affiche sans leurs sources, et n'ouvre le document complet que pour le modifier ou vérifier un point. Chaque décision est conservée avec sa date dans `decisions.md`, qui n'est pas lu au départ.
+
+### Intégrer un projet existant
+
+Demandez-le avec vos mots : « intègre `mon-dossier` dans un workspace ». Le modèle dresse un inventaire, propose un plan de ce qui va dans chaque étape et attend votre approbation. Il copie ensuite le matériel et compare chaque copie avec son original, qui n'est jamais modifié. Ce qui fonctionne déjà devient la première version approuvée. Les identifiants, les données personnelles et celles que le programme génère restent où ils sont.
+
+### Vérifier que le travail peut être repris
+
+Demandez « fais le test de démarrage à froid ». Un agent sans mémoire lit uniquement les fichiers du projet et dit ce qu'est le projet, dans quelle phase il se trouve, quelle est la prochaine étape et comment vérifier qu'elle est terminée. S'il doit deviner, on corrige le fichier en cause. Faites ce test après avoir intégré un projet ou après un grand changement, pas à chaque session.
 
 ### Où ranger vos projets
 
@@ -159,7 +177,7 @@ Vous choisissez le niveau avec le modèle pendant la construction de l'idée, et
 
 Chaque projet reçoit sa propre copie de `workspace.py` : une fois le projet créé, les vérifications ne dépendent plus du skill. Seul l'ajout de documents facultatifs en a besoin. En dehors de Claude Code, exécutez `python workspace.py status` pour voir où en est le projet et `python workspace.py approve` pour approuver depuis un terminal.
 
-La spécification complète se trouve dans [`SKILL.md`](SKILL.md) et les niveaux de sécurité dans [`references/security.md`](references/security.md), tous deux en anglais.
+La spécification complète se trouve dans [`SKILL.md`](SKILL.md). Les guides sont dans `references/` : [niveaux de sécurité](references/security.md), [intégrer un projet existant](references/adopt.md) et [test de démarrage à froid](references/cold-start.md). Tous ces documents sont en anglais.
 
 ## Limites
 
@@ -170,7 +188,8 @@ La spécification complète se trouve dans [`SKILL.md`](SKILL.md) et les niveaux
 - Avant de publier, le script cherche des secrets, mais seulement dans des formats de clé courants. Il ne peut pas non plus savoir si un dépôt est public ou privé.
 - Le registre des approbations protège contre les erreurs du modèle, pas contre une falsification délibérée.
 - Travaillez avec une seule session à la fois dans chaque projet. Claude Code peut donner à chaque session en arrière-plan sa propre copie (un worktree), et le nouveau contexte y resterait. Les nouveaux projets désactivent cela : deux sessions simultanées pourraient donc écraser leurs modifications. Claude Code lit ce réglage dans le dossier où vous ouvrez la session : pour travailler en arrière-plan, ouvrez-la dans le projet, ou ajoutez le réglage au dossier parent.
-- Les hooks reconnaissent les commandes du terminal d'après leur texte. Une commande inhabituelle peut leur échapper, et une commande inoffensive qui mentionne une commande bloquée peut être arrêtée.
+- Les hooks reconnaissent les commandes du terminal d'après leur texte. Une commande inhabituelle peut leur échapper, et une commande inoffensive qui mentionne une commande bloquée peut être arrêtée. Ils ne voient pas non plus ce que fait un script que le modèle exécute.
+- Le guide pour intégrer un projet a été essayé sur un petit projet, jusqu'aux approbations. Il n'a pas encore été utilisé du début à la fin.
 
 ## Tests
 
@@ -186,6 +205,8 @@ L'idée centrale, utiliser la structure des dossiers pour donner leur contexte a
 > Jake Van Clief et David McDermott. *Interpretable Context Methodology: Folder Structure as Agentic Architecture*. 2026. [arXiv:2603.16021](https://arxiv.org/abs/2603.16021). Publié sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Ce skill est une adaptation indépendante pour les projets logiciels. La vérification des sources, l'enregistrement des approbations, les hooks, les niveaux de sécurité et la publication dans un dépôt séparé sont des ajouts, et les auteurs ne l'ont ni révisé ni approuvé.
+
+Le test de démarrage à froid et l'avertissement à 8 000 tokens viennent de [icm-architect](https://github.com/RinDig/icm-architect), le skill de Jake Van Clief pour appliquer cette méthodologie.
 
 ## Licence
 

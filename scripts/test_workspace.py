@@ -35,7 +35,7 @@ def doc(kind, prefix, extra=""):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("MWP_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("WORKSPACE_STATE_DIR", str(tmp_path / "state"))
     return tmp_path
 
 
@@ -107,7 +107,7 @@ def built(tmp_path_factory):
     """Build each starting point once; every test gets its own copy."""
     base = tmp_path_factory.mktemp("built")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("MWP_STATE_DIR", str(base / "state"))
+        patch.setenv("WORKSPACE_STATE_DIR", str(base / "state"))
         shutil.copytree(build_project(base / "project"), base / "opened")
         build_opened(base / "opened")
     return base
@@ -168,7 +168,9 @@ def test_unlock_needs_approval(project):
 
 
 def test_unlock_updates_the_phase(opened):
-    assert "Idea approved" in (opened / "context.md").read_text(encoding="utf-8")
+    text = (opened / "context.md").read_text(encoding="utf-8")
+    assert "Idea approved" in text and "Start research" in text
+    assert "00_idea" not in text and "request all" not in text and "security level" not in text
 
 
 def test_project_copy_works_alone(opened):
@@ -493,17 +495,17 @@ def test_request_without_a_current_baseline_lists_everything(project):
     assert approvals(project)["statements"][PRD]["sha256"] == "outdated"
 
 
-def test_contracts_fills_in_the_baseline_of_approved_documents(legacy):
-    data = approvals(legacy)
+def test_contracts_fills_in_the_baseline_of_approved_documents(opened):
+    data = approvals(opened)
     del data["statements"]
-    write(legacy, APPROVALS, json.dumps(data))
-    assert cli(legacy, "contracts").returncode == 0
-    filled = approvals(legacy)
+    write(opened, APPROVALS, json.dumps(data))
+    assert cli(opened, "contracts").returncode == 0
+    filled = approvals(opened)
     assert PRD in filled["statements"] and not [d for d in filled["statements"] if d.endswith("context.md")]
     assert {k: v for k, v in filled.items() if k != "statements"} == {
         "released": None, "published": [], **data}
-    write(legacy, PRD, with_new((legacy / PRD).read_text(encoding="utf-8")))
-    out = cli(legacy, "request", PRD).stdout
+    write(opened, PRD, with_new((opened / PRD).read_text(encoding="utf-8")))
+    out = cli(opened, "request", PRD).stdout
     assert "1 new, 0 changed, 0 removed" in out and "[REQ-001]" not in out
 
 
@@ -789,6 +791,20 @@ def test_status_reports_where_we_left_off(opened):
     assert "Statement about Purpose" in out and "Features in the lab: f" in out
 
 
+def test_status_says_when_the_next_steps_are_cut(project):
+    assert "[...]" not in cli(project, "status").stdout
+    write(project, "context.md", "# C\n\n## Next steps\n\n" + "word " * 200)
+    assert "[...] The rest is in context.md" in cli(project, "status").stdout
+
+
+def test_released_features_are_not_pending(opened):
+    release(opened, "one", {"app.py": "x = 1\n", "a.txt": "one"})
+    release(opened, "two", {"a.txt": "two"})
+    assert workspace.features(opened) == []  # "one" differs from the output only because "two" came later
+    write(opened, LAB + "one/a.txt", "three")
+    assert workspace.features(opened) == ["one"]
+
+
 def test_status_ignores_template_examples(env, tmp_path):
     root = tmp_path / "fresh"
     assert cli(tmp_path, "init", str(root), "--name", "Fresh").returncode == 0
@@ -853,64 +869,33 @@ def test_idea_shrinks_the_resume_size(project):
     assert new < workspace.resume_size(project, "")[0]
 
 
-# --- projects created before the rename ----------------------------------------
+# --- the script, the delete list and init over a project -----------------------
 
-@pytest.fixture
-def legacy(opened):
-    """The opened project as the skill used to create it: mwp.json and mwp.py, approved under those names."""
-    (opened / "workspace.json").rename(opened / "mwp.json")
-    (opened / "workspace.py").rename(opened / "mwp.py")
-    path = opened / APPROVALS
-    path.write_text(path.read_text(encoding="utf-8").replace("workspace.json", "mwp.json"), encoding="utf-8")
-    return opened
+def test_redirect_into_the_script_and_security_level_are_guarded(opened):
+    assert decision(opened, "Bash", command="echo x > workspace.py") == "deny"
+    edit(opened, LAB + "f/auth/login.py")
+    assert "security level in workspace.json" in hook(opened, "Stop")["reason"]
 
 
-def test_legacy_approvals_still_hold(legacy):
-    p = cli(legacy, "contracts")
-    assert p.returncode == 0 and "approved    mwp.json" in p.stdout and "workspace.json" not in p.stdout
-    p = subprocess.run([sys.executable, "mwp.py", "status"], cwd=legacy, capture_output=True, text=True)
-    assert p.returncode == 0 and "Demo" in p.stdout
-    assert "Phase" in say(legacy, "hello")["hookSpecificOutput"]["additionalContext"]
+def test_delete_list_removes_from_output(opened):
+    feature(opened)
+    write(opened, LAB + "f/old.py", "y = 1\n")
+    assert validated(opened).returncode == 0
+    say(opened, "approve")
+    assert cli(opened, "promote", "f").returncode == 0
+    write(opened, LAB + "g/.workspace-delete", "old.py\n")
+    assert validated(opened, "g").returncode == 0
+    say(opened, "approve")
+    assert cli(opened, "promote", "g").returncode == 0
+    out = opened / "stages/30_output"
+    assert (out / "app.py").exists() and not (out / "old.py").exists() and not (out / ".workspace-delete").exists()
 
 
-def test_legacy_project_is_still_guarded(legacy):
-    assert decision(legacy, "Edit", file_path=str(legacy / "mwp.py")) == "deny"
-    assert decision(legacy, "Bash", command="python mwp.py approve") == "deny"
-    assert decision(legacy, "Bash", command="echo x > mwp.py") == "deny"
-    edit(legacy, LAB + "f/auth/login.py")
-    assert "security level in mwp.json" in hook(legacy, "Stop")["reason"]
-
-
-def test_legacy_script_output_is_still_recognised(legacy):
-    write(legacy, PRD, doc("product_requirement.md", "NEW"))
-    out = cli(legacy, "request", PRD).stdout.replace("[workspace]", "[mwp]")
-    assert "[mwp] awaiting approval" in out
-    hook(legacy, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": out})
-    before = len(approvals(legacy)["approvals"])
-    say(legacy, "approve")
-    assert len(approvals(legacy)["approvals"]) == before + 1
-
-
-@pytest.mark.parametrize("name", [".workspace-delete", ".mwp-delete"])
-def test_delete_list_removes_from_output(legacy, name):
-    feature(legacy)
-    write(legacy, LAB + "f/old.py", "y = 1\n")
-    assert validated(legacy).returncode == 0
-    say(legacy, "approve")
-    assert cli(legacy, "promote", "f").returncode == 0
-    write(legacy, LAB + f"g/{name}", "old.py\n")
-    assert validated(legacy, "g").returncode == 0
-    say(legacy, "approve")
-    assert cli(legacy, "promote", "g").returncode == 0
-    out = legacy / "stages/30_output"
-    assert (out / "app.py").exists() and not (out / "old.py").exists() and not (out / name).exists()
-
-
-def test_init_refuses_a_legacy_project(legacy):
+def test_init_refuses_a_project_with_only_its_config(opened):
     for name in ("AGENTS.md", "CLAUDE.md", "context.md"):
-        (legacy / name).unlink()
-    p = cli(legacy, "init", str(legacy))
-    assert p.returncode != 0 and "mwp.json already exists" in p.stdout
+        (opened / name).unlink()
+    p = cli(opened, "init", str(opened))
+    assert p.returncode != 0 and "workspace.json already exists" in p.stdout
 
 
 # --- plugin -------------------------------------------------------------------
@@ -956,7 +941,7 @@ def git(folder, *args):
 def released_once(built):
     """An opened project whose output holds one released version."""
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("MWP_STATE_DIR", str(built / "state"))
+        patch.setenv("WORKSPACE_STATE_DIR", str(built / "state"))
         root = Path(shutil.copytree(built / "opened", built / "released"))
         release(root, "f", {"app.py": "x = 1\n", "README.md": "# Demo\n", ".gitignore": "*.dat\n",
                             "data/a.dat": "kept although ignored\n", "_notes/n.md": "private"})
@@ -1198,93 +1183,21 @@ def test_status_reports_what_is_published(released):
     assert "not published" in cli(released, "status").stdout
 
 
-# --- projects created when the build folder was called 20_stages -------------------
+# --- research as a source, and guarded files seen from above --------------------
 
-OLD, NEW = "stages/20_stages", "stages/20_build"
-
-
-def old_name(rel):
-    return rel.replace(NEW, OLD)
-
-
-@pytest.fixture
-def old(opened):
-    """The opened project with the former folder name, approved under it."""
-    (opened / NEW).rename(opened / OLD)
-    for path in [*opened.rglob("*.md"), opened / old_name(APPROVALS)]:
-        path.write_text(old_name(path.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
-    log = json.loads((opened / old_name(APPROVALS)).read_text(encoding="utf-8"))
-    for entry in log["approvals"]:
-        entry["sha256"] = workspace.digest(opened / entry["document"])
-    (opened / old_name(APPROVALS)).write_text(json.dumps(log), encoding="utf-8")
-    return opened
-
-
-def test_new_projects_use_the_build_folder(opened):
-    assert (opened / NEW / "22_lab").is_dir() and not (opened / OLD).exists()
-    assert not [f for f in opened.rglob("*.md") if OLD in f.read_text(encoding="utf-8")]
-
-
-def test_old_folder_name_keeps_its_approvals(old):
-    p = cli(old, "contracts")
-    assert p.returncode == 0 and f"approved    {OLD}/22_lab/context.md" in p.stdout and NEW not in p.stdout
-
-
-def test_old_folder_name_is_still_guarded(old, env):
-    for rel in (APPROVALS, REPORT):
-        assert decision(old, "Edit", file_path=str(old / old_name(rel))) == "deny"
-        assert decision(env, "Bash", command=f"echo x > proj/{old_name(rel)}") == "deny"
-    assert decision(old, "Write", file_path=str(old / OLD / "22_lab/f/app.py")) is None
-    log = json.loads((old / old_name(APPROVALS)).read_text(encoding="utf-8"))
-    (old / old_name(APPROVALS)).write_text(json.dumps({**log, "gate_opened": None}), encoding="utf-8")
-    assert decision(old, "Write", file_path=str(old / OLD / "22_lab/f/app.py")) == "deny"
-    assert decision(env, "Bash", command=f"mkdir proj/{OLD}/22_lab/f") == "deny"
-
-
-def test_old_folder_name_full_release(old):
-    write(old, OLD + "/22_lab/f/app.py", "x = 1\n")
-    p = cli(old, "validate", "f")
-    assert p.returncode == 0, p.stdout
-    hook(old, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
-    say(old, "approve")
-    p = cli(old, "promote", "f")
-    assert p.returncode == 0, p.stdout
-    assert (old / "stages/30_output/app.py").is_file() and not (old / NEW).exists()
-
-
-def test_old_folder_name_publishes(old, public):
-    test_old_folder_name_full_release(old)
-    aim(old, str(public))
-    p = cli(old, "request", "workspace.json")
-    hook(old, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
-    say(old, "approve")
-    p = cli(old, "publish", "v1.0")
-    assert p.returncode == 0, p.stdout
-    hook(old, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
-    say(old, "approve")
-    assert refs(public) == []
-    say(old, "publicar")
-    assert cli(old, "publish", "v1.0").returncode == 0
-    assert refs(public) and not (old / NEW).exists()
-
-
-def test_old_project_unlocks_with_its_own_name(project):
-    (project / NEW).rename(project / OLD)
-    p = cli(project, "request", "all")
-    hook(project, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
-    say(project, "approve")
-    assert cli(project, "unlock").returncode == 0
-    assert not (project / NEW).exists()
-    assert not [f for f in (project / "stages").rglob("*.md") if NEW in f.read_text(encoding="utf-8")]
-
-
-def test_old_research_can_still_be_quoted(old):
-    write(old, OLD + "/21_research/references/r.md", "Hens need two hours of dust bathing.")
-    path = old / PRD
+def test_research_reference_can_be_quoted(opened):
+    write(opened, "stages/20_build/21_research/references/r.md", "Hens need two hours of dust bathing.")
+    path = opened / PRD
     path.write_text(path.read_text(encoding="utf-8").replace(
-        "- source: user", f'- source: {OLD}/21_research/references/r.md "two hours of dust bathing"', 1), encoding="utf-8")
-    p = cli(old, "request", PRD)
+        "- source: user", '- source: stages/20_build/21_research/references/r.md "two hours of dust bathing"', 1),
+        encoding="utf-8")
+    p = cli(opened, "request", PRD)
     assert p.returncode == 0, p.stdout
+
+
+@pytest.mark.parametrize("rel", [APPROVALS, REPORT])
+def test_records_are_guarded_from_the_folder_above(opened, env, rel):
+    assert decision(env, "Bash", command=f"echo x > proj/{rel}") == "deny"
 
 
 # --- several projects under one parent folder ----------------------------------

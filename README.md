@@ -162,13 +162,6 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 - Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios. Claude Code lee ese ajuste de la carpeta donde abres la sesión: si trabajas en segundo plano, ábrela dentro del proyecto o agrega el ajuste a la carpeta superior.
 - Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten, y uno inofensivo que mencione un comando bloqueado puede quedar detenido.
 
-## Actualizar o desinstalar
-
-- **Actualizar:** ejecuta `git pull` en `~/.claude/skills/workspace`. Los proyectos existentes conservan la copia de `workspace.py` con la que se crearon. Después abre una sesión nueva o ejecuta `/reload-plugins`.
-- **Usar `publish` en un proyecto que ya existe:** reemplaza su `workspace.py` por el de `~/.claude/skills/workspace/scripts/`. Si el proyecto usa `mwp.py`, conserva ese nombre. Tus aprobaciones siguen valiendo, pero solo podrás publicar desde la próxima versión que instales con `promote`.
-- **Proyectos con la carpeta `20_stages`:** desde la versión 2.6.2 se llama `20_build`. Para cambiarla en un proyecto existente, renombra la carpeta, reemplaza su `workspace.py` como se explica arriba y corrige las menciones en `AGENTS.md` y en los contratos. Después aprueba de nuevo los contratos que cambiaron de ruta o de texto; las demás aprobaciones siguen valiendo.
-- **Desinstalar:** borra `~/.claude/skills/workspace` y `~/.claude/mwp-state`. Tus proyectos no se ven afectados.
-
 ## Pruebas
 
 ```

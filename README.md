@@ -45,84 +45,21 @@ Si la cita no está en ese archivo, palabra por palabra, la comprobación falla.
 
 ## Requisitos
 
-- Python 3, solo con la biblioteca estándar. Probado con Python 3.14 en Windows 11.
+- Python 3, solo con la biblioteca estándar. Probado con Python 3.14 en Windows 11; todavía no en macOS ni Linux.
+- En Windows, Git Bash, que viene con [Git for Windows](https://git-scm.com/downloads/win). Los hooks lo necesitan.
 - Claude Code, para el skill y sus hooks. En otras herramientas, las comprobaciones funcionan desde la terminal, pero los hooks no se ejecutan.
 
 ## Instalación
-
-### 1. Clónalo en tu carpeta de skills
 
 ```
 git clone https://github.com/alvaroencina/workspace.git ~/.claude/skills/workspace
 ```
 
-### 2. Registra los hooks
+Abre una sesión nueva de Claude Code y listo. La carpeta también es un plugin, así que los hooks se activan solos, sin editar `settings.json`. Para comprobarlo, ejecuta `claude plugin details workspace@skills-dir`: debe mostrar cuatro hooks.
 
-Sin ellos no funcionan la aprobación por respuesta, los bloqueos ni los recordatorios.
+Si registraste los hooks a mano en una versión anterior, quita esas cuatro entradas de `~/.claude/settings.json`. Si no, cada uno se ejecutará dos veces.
 
-Agrega estas entradas dentro de `hooks` en `~/.claude/settings.json`. Si un evento ya tiene entradas, suma esta a su lista en vez de reemplazarlas. Cambia las dos rutas en los cuatro lugares:
-
-- `/path/to/python3`: la ruta completa de tu Python. En Windows, escríbela como `C:\\Path\\to\\python.exe`. Evita usar solo `python`, porque puede abrir la Microsoft Store.
-- `/path/to/.claude`: la ruta completa de tu carpeta `.claude`.
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|CronCreate|ScheduleWakeup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Read|Edit|Write|NotebookEdit|Bash|PowerShell",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
-            "timeout": 15
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-Los hooks son globales para que también funcionen cuando una sesión empieza en una carpeta superior. Fuera de los proyectos de workspace no tienen casi nada que hacer, pero cada uno agrega unos 0,15 segundos por llamada.
+Los hooks son globales para que también funcionen cuando una sesión empieza en una carpeta superior. Fuera de los proyectos de workspace no tienen casi nada que hacer, pero en Windows cada uno agrega unos 0,3 segundos por llamada.
 
 ## Uso
 
@@ -153,6 +90,7 @@ Eliges el nivel con el modelo mientras construyen la idea, y lo apruebas como cu
 
 ```
 <proyecto>/
+├── .claude/settings.json     mantiene las sesiones en segundo plano en esta carpeta
 ├── AGENTS.md, CLAUDE.md      identidad y cómo retomar
 ├── context.md                fase actual, decisiones, próximos pasos
 ├── workspace.json            pruebas, nivel de seguridad, disparadores
@@ -174,12 +112,13 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 - El script demuestra que una cita existe, no que respalde la afirmación. De eso se encarga tu aprobación.
 - En los contratos de las etapas se comprueban el formato y la aprobación, no las fuentes.
 - El registro de aprobaciones protege contra errores del modelo, no contra una falsificación deliberada.
+- Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios.
 - Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten, y uno inofensivo que mencione un comando bloqueado puede quedar detenido.
 
 ## Actualizar o desinstalar
 
-- **Actualizar:** ejecuta `git pull` en `~/.claude/skills/workspace`. Los proyectos existentes conservan la copia de `workspace.py` con la que se crearon.
-- **Desinstalar:** quita las cuatro entradas de hooks de `settings.json` y luego borra `~/.claude/skills/workspace` y `~/.claude/mwp-state`. Tus proyectos no se ven afectados.
+- **Actualizar:** ejecuta `git pull` en `~/.claude/skills/workspace`. Los proyectos existentes conservan la copia de `workspace.py` con la que se crearon. Después abre una sesión nueva o ejecuta `/reload-plugins`.
+- **Desinstalar:** borra `~/.claude/skills/workspace` y `~/.claude/mwp-state`. Tus proyectos no se ven afectados.
 
 ## Pruebas
 

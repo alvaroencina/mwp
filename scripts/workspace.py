@@ -695,6 +695,20 @@ def cmd_init(args):
     shutil.copyfile(__file__, target / SCRIPTS[0])
     say_project(target)
     print(f"Created {name}. Next: build {IDEA}/ with the user.")
+    if not keep_one_folder(target / ".claude" / "settings.json"):
+        print('.claude/settings.json already existed and was not changed. Add "worktree": {"bgIsolation": "none"} to it, '
+              "or background sessions may work in a separate copy of the project.")
+
+
+def keep_one_folder(path):
+    """Stop Claude Code from giving background sessions their own worktree, where new context would be left behind."""
+    if not path.exists():
+        path.parent.mkdir(exist_ok=True)
+        write_json(path, {"worktree": {"bgIsolation": "none"}})
+    try:
+        return json.loads(read(path))["worktree"]["bgIsolation"] == "none"
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def create(root, files):

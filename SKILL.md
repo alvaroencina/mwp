@@ -3,10 +3,10 @@ name: workspace
 description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote or resume in a folder containing workspace.json or mwp.json.
 argument-hint: "<project-name> [description]"
 license: MIT
-compatibility: Needs Python 3. The approval and guard hooks are written for Claude Code.
+compatibility: Needs Python 3, and Git Bash on Windows. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
-  version: "2.2"
+  version: "2.3"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -19,7 +19,7 @@ A throwaway one-off task doesn't need this. Say so and just do the task.
 
 ## Commands
 
-The script is `scripts/workspace.py` in this skill, and each project gets its own copy at the root. Run it with Python 3. On Windows, use the interpreter's full path, because a bare `python` can open the Microsoft Store instead. This skill's hook entries in `~/.claude/settings.json` show the path for this machine.
+The script is `scripts/workspace.py` in this skill, and each project gets its own copy at the root. Run it with Python 3. On Windows, use `py` or the interpreter's full path, because a bare `python` can open the Microsoft Store instead.
 
 | Command | Does |
 |---|---|
@@ -39,6 +39,7 @@ Commands find the project from the current folder. Use `--project <dir>` before 
 
 ```
 <project>/
+├── .claude/settings.json     keeps background sessions in this folder
 ├── AGENTS.md, CLAUDE.md      identity and how to resume (CLAUDE.md imports AGENTS.md)
 ├── context.md                current phase, decisions, next steps
 ├── workspace.json            tests, security level, triggers
@@ -129,8 +130,10 @@ After `00_idea/` changes, lab work can continue, but validation and promotion wa
 
 - **Start:** follow "Resume here" in the project's `AGENTS.md`. State the direction and next step before you work.
 - **One step, one conversation:** when a feature or plan step is done, finish the log and next steps, then ask the user to start a fresh conversation. A long conversation is re-read on every call; the folders already hold what the next one needs. Subagents that build get one task each, not a whole step.
+- **One folder, one session:** never work in a second copy of the project (a git worktree or a clone) without asking the user, because context written there doesn't reach the main folder. `init` sets `worktree.bgIsolation` to `none` so background sessions stay in it. That also means two sessions at once can overwrite each other, so run one at a time.
+- **Open-ended searches:** stop after about 10 minutes, say what wasn't found, and ask the user how to continue.
 - **When a decision is made:** add a dated line to `context.md` that points to the document with the detail.
-- **End:** add an entry at the top of `session_log.md` as `## YYYY-MM-DD: title`, with what was done, what failed, what was decided and what's next. Update the phase and next steps in `context.md`.
+- **End:** add an entry at the top of `session_log.md` as `## YYYY-MM-DD: title`, with what was done, what failed, what was decided and what's next. Update the phase and next steps in `context.md`, and remove what is done: it holds only what is current.
 
 ## What the checks can't do
 

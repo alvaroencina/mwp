@@ -1,5 +1,6 @@
 """Tests for workspace.py. Run: python -m pytest scripts/test_workspace.py"""
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -138,6 +139,22 @@ def test_init_creates_only_the_first_folders(project):
 def test_init_refuses_to_overwrite(project):
     p = subprocess.run([sys.executable, str(SCRIPT), "init", str(project)], capture_output=True, text=True)
     assert p.returncode != 0 and "exists" in (p.stdout + p.stderr)
+
+
+def test_init_keeps_background_sessions_in_the_project_folder(project):
+    settings = json.loads((project / ".claude/settings.json").read_text(encoding="utf-8"))
+    assert settings["worktree"]["bgIsolation"] == "none"
+    assert "second copy" in (project / "AGENTS.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("text, warns", [
+    ('{"permissions": {}}', True), ("{nope", True), ('{"worktree": "x"}', True),
+    ('{"worktree": {"bgIsolation": "none"}}', False)])
+def test_init_never_changes_existing_settings(env, text, warns):
+    write(env / "p", ".claude/settings.json", text)
+    p = cli(env, "init", str(env / "p"))
+    assert p.returncode == 0 and ("bgIsolation" in p.stdout) is warns
+    assert (env / "p/.claude/settings.json").read_text(encoding="utf-8") == text
 
 
 def test_unlock_needs_approval(project):
@@ -585,3 +602,31 @@ def test_init_refuses_a_legacy_project(legacy):
         (legacy / name).unlink()
     p = cli(legacy, "init", str(legacy))
     assert p.returncode != 0 and "mwp.json already exists" in p.stdout
+
+
+# --- plugin -------------------------------------------------------------------
+
+def test_plugin_hooks_run_through_the_launcher(opened):
+    """Runs the exact commands in hooks.json the way Claude Code does: in sh, or Git Bash on Windows."""
+    if os.name == "nt":
+        git = shutil.which("git")
+        shell = next((p for d in Path(git).resolve().parents if (p := d / "bin/bash.exe").is_file()), None) if git else None
+    else:
+        shell = shutil.which("sh")
+    if not shell:
+        pytest.skip("needs sh, or Git Bash on Windows")
+    skill = SCRIPT.parent.parent
+    hooks = json.loads((skill / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]
+    assert set(hooks) == {"UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"}
+
+    def run(event, **data):
+        payload = {"hook_event_name": event, "session_id": "s1", "cwd": str(opened), **data}
+        p = subprocess.run([str(shell), "-c", hooks[event][0]["hooks"][0]["command"]], input=json.dumps(payload).encode(),
+                           capture_output=True, env={**os.environ, "CLAUDE_PLUGIN_ROOT": skill.as_posix()})
+        assert p.returncode == 0, p.stderr
+        return p.stdout.decode()
+
+    assert "Resume brief" in run("UserPromptSubmit", prompt="hello")
+    assert '"deny"' in run("PreToolUse", tool_name="Edit", tool_input={"file_path": str(opened / "workspace.py")})
+    assert run("PostToolUse", tool_name="Read", tool_input={"file_path": str(opened / PRD)}) == ""
+    assert run("Stop") == ""

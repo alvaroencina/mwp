@@ -1,0 +1,55 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "event=prompt; . \"$CLAUDE_PLUGIN_ROOT/hooks/run.sh\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|CronCreate|ScheduleWakeup",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "event=tool; . \"$CLAUDE_PLUGIN_ROOT/hooks/run.sh\"",
+            "timeout": 15,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Read|Edit|Write|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "event=tool; . \"$CLAUDE_PLUGIN_ROOT/hooks/run.sh\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "event=stop; . \"$CLAUDE_PLUGIN_ROOT/hooks/run.sh\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

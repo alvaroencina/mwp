@@ -47,84 +47,21 @@ If the quote isn't in that file, word for word, the check fails. Statements mark
 
 ## Requirements
 
-- Python 3, standard library only. Tested with Python 3.14 on Windows 11.
+- Python 3, standard library only. Tested with Python 3.14 on Windows 11, not yet on macOS or Linux.
+- On Windows, Git Bash, which comes with [Git for Windows](https://git-scm.com/downloads/win). The hooks need it.
 - Claude Code, for the skill and its hooks. In other tools the checks still work from the terminal, but the hooks don't run.
 
 ## Install
-
-### 1. Clone it into your skills folder
 
 ```
 git clone https://github.com/alvaroencina/workspace.git ~/.claude/skills/workspace
 ```
 
-### 2. Register the hooks
+Open a new Claude Code session, and that's it. The folder is also a plugin, so the hooks turn on by themselves, with no changes to `settings.json`. To check, run `claude plugin details workspace@skills-dir`: it should show four hooks.
 
-Without them, approving by reply, the blocks and the reminders don't work.
+If you registered the hooks by hand in an earlier version, remove those four entries from `~/.claude/settings.json`. Otherwise each one runs twice.
 
-Merge these entries into `hooks` in `~/.claude/settings.json`. If an event already has entries, add this one to its list instead of replacing them. Change both paths, in all four places:
-
-- `/path/to/python3`: full path to your Python. On Windows, write it as `C:\\Path\\to\\python.exe`. Avoid a bare `python`, which can open the Microsoft Store instead.
-- `/path/to/.claude`: full path to your `.claude` folder.
-
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|CronCreate|ScheduleWakeup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Read|Edit|Write|NotebookEdit|Bash|PowerShell",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
-            "timeout": 15
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/python3",
-            "args": ["-E", "-S", "/path/to/.claude/skills/workspace/scripts/hook.py"],
-            "timeout": 15
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-The hooks are global so they also work when a session starts in a parent folder. Outside workspace projects they have almost nothing to do, but each one still adds about 0.15 seconds per call.
+The hooks are global so they also work when a session starts in a parent folder. Outside workspace projects they have almost nothing to do, but on Windows each one still adds about 0.3 seconds per call.
 
 ## Use
 
@@ -155,6 +92,7 @@ You choose the level with the model while building the idea, and approve it like
 
 ```
 <project>/
+├── .claude/settings.json     keeps background sessions in this folder
 ├── AGENTS.md, CLAUDE.md      identity and how to resume
 ├── context.md                current phase, decisions, next steps
 ├── workspace.json            tests, security level, triggers
@@ -176,12 +114,13 @@ Each project gets its own copy of `workspace.py`, so the checks don't depend on 
 - The script proves that a quote exists, not that it supports the statement. Your approval covers that.
 - Stage contracts are checked for format and approval, not for sources.
 - The approval log protects against model mistakes, not deliberate forgery.
+- Work with one session at a time in each project. Claude Code can give each background session its own copy (a worktree), and new context would be left there. New projects turn that off, so two sessions at once could overwrite each other's changes.
 - The hooks match shell commands by text. An unusual one can get past them, and a harmless one that mentions a blocked command can be stopped.
 
 ## Update or uninstall
 
-- **Update:** run `git pull` in `~/.claude/skills/workspace`. Existing projects keep the copy of `workspace.py` they were created with.
-- **Uninstall:** remove the four hook entries from `settings.json`, then delete `~/.claude/skills/workspace` and `~/.claude/mwp-state`. Your projects aren't affected.
+- **Update:** run `git pull` in `~/.claude/skills/workspace`. Existing projects keep the copy of `workspace.py` they were created with. Then open a new session or run `/reload-plugins`.
+- **Uninstall:** delete `~/.claude/skills/workspace` and `~/.claude/mwp-state`. Your projects aren't affected.
 
 ## Tests
 

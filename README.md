@@ -92,7 +92,7 @@ Ponlos uno al lado del otro en una carpeta común, cada uno con su propio reposi
 
 La carpeta `workspaces/` no es un repositorio. Si varios proyectos compartieran uno, también compartirían las ramas y los cambios preparados para el commit, y el trabajo de uno podría terminar en el commit de otro.
 
-Puedes abrir la sesión en el proyecto o en una carpeta superior. Los hooks reconocen a qué proyecto pertenece cada ruta.
+Puedes abrir la sesión en el proyecto o en una carpeta superior. Los hooks reconocen a qué proyecto pertenece cada ruta. Si usas una carpeta superior, el skill te propone dos agregados para ella: una nota en `CLAUDE.md` que explica dónde están los proyectos y el ajuste que evita los worktrees.
 
 ### Publicar sin mostrar el workspace
 
@@ -143,7 +143,7 @@ Eliges el nivel con el modelo mientras construyen la idea, y lo apruebas como cu
 └── stages/
     ├── 00_idea/              entendimiento común, se aprueba primero
     ├── 10_context/           registro de sesiones, pendientes, material original
-    ├── 20_stages/            investigación, laboratorio, validación
+    ├── 20_build/             investigación, laboratorio, validación
     ├── 30_output/            última versión aprobada que funciona
     └── 90_archive/           versiones aprobadas anteriores
 ```
@@ -159,13 +159,14 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 - `publish` se ha probado con repositorios Git locales, todavía no con GitHub. Haz la primera prueba con un repositorio privado.
 - Antes de publicar se buscan secretos, pero solo con formatos de clave comunes. El script tampoco puede saber si un repositorio es público o privado.
 - El registro de aprobaciones protege contra errores del modelo, no contra una falsificación deliberada.
-- Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios. Claude Code lee ese ajuste de la carpeta donde abres la sesión: si trabajas en segundo plano, ábrela dentro del proyecto.
+- Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios. Claude Code lee ese ajuste de la carpeta donde abres la sesión: si trabajas en segundo plano, ábrela dentro del proyecto o agrega el ajuste a la carpeta superior.
 - Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten, y uno inofensivo que mencione un comando bloqueado puede quedar detenido.
 
 ## Actualizar o desinstalar
 
 - **Actualizar:** ejecuta `git pull` en `~/.claude/skills/workspace`. Los proyectos existentes conservan la copia de `workspace.py` con la que se crearon. Después abre una sesión nueva o ejecuta `/reload-plugins`.
 - **Usar `publish` en un proyecto que ya existe:** reemplaza su `workspace.py` por el de `~/.claude/skills/workspace/scripts/`. Si el proyecto usa `mwp.py`, conserva ese nombre. Tus aprobaciones siguen valiendo, pero solo podrás publicar desde la próxima versión que instales con `promote`.
+- **Proyectos con la carpeta `20_stages`:** desde la versión 2.6.2 se llama `20_build`. Para cambiarla en un proyecto existente, renombra la carpeta, reemplaza su `workspace.py` como se explica arriba y corrige las menciones en `AGENTS.md` y en los contratos. Después aprueba de nuevo los contratos que cambiaron de ruta o de texto; las demás aprobaciones siguen valiendo.
 - **Desinstalar:** borra `~/.claude/skills/workspace` y `~/.claude/mwp-state`. Tus proyectos no se ven afectados.
 
 ## Pruebas

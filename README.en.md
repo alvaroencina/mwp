@@ -94,7 +94,7 @@ Keep them side by side in one folder, each with its own repository:
 
 The `workspaces/` folder isn't a repository. Projects sharing one would also share its branches and staged changes, and work from one could end up in another's commit.
 
-You can open a session in the project or in a parent folder. The hooks work out which project each path belongs to.
+You can open a session in the project or in a parent folder. The hooks work out which project each path belongs to. If you use a parent folder, the skill suggests two additions to it: a note in `CLAUDE.md` saying where the projects are, and the setting that prevents worktrees.
 
 ### Publish without showing the workspace
 
@@ -145,7 +145,7 @@ You choose the level with the model while building the idea, and approve it like
 └── stages/
     ├── 00_idea/              shared understanding, approved first
     ├── 10_context/           session log, to-dos, raw inputs
-    ├── 20_stages/            research, lab, validation
+    ├── 20_build/             research, lab, validation
     ├── 30_output/            latest approved working version
     └── 90_archive/           previous approved versions
 ```
@@ -161,13 +161,14 @@ Each project gets its own copy of `workspace.py`, so the checks don't depend on 
 - `publish` has been tested with local Git repositories, not yet with GitHub. Try it first with a private repository.
 - Before publishing, the script looks for secrets, but only in common key formats. It also can't tell whether a repository is public or private.
 - The approval log protects against model mistakes, not deliberate forgery.
-- Work with one session at a time in each project. Claude Code can give each background session its own copy (a worktree), and new context would be left there. New projects turn that off, so two sessions at once could overwrite each other's changes. Claude Code reads that setting from the folder where you open the session, so open background sessions inside the project.
+- Work with one session at a time in each project. Claude Code can give each background session its own copy (a worktree), and new context would be left there. New projects turn that off, so two sessions at once could overwrite each other's changes. Claude Code reads that setting from the folder where you open the session, so open background sessions inside the project, or add the setting to the parent folder.
 - The hooks match shell commands by text. An unusual one can get past them, and a harmless one that mentions a blocked command can be stopped.
 
 ## Update or uninstall
 
 - **Update:** run `git pull` in `~/.claude/skills/workspace`. Existing projects keep the copy of `workspace.py` they were created with. Then open a new session or run `/reload-plugins`.
 - **Use `publish` in an existing project:** replace its `workspace.py` with the one in `~/.claude/skills/workspace/scripts/`. If the project uses `mwp.py`, keep that name. Your approvals still hold, but you can only publish from the next version you install with `promote`.
+- **Projects with a `20_stages` folder:** since version 2.6.2 it is called `20_build`. To change it in an existing project, rename the folder, replace its `workspace.py` as explained above, and correct the mentions in `AGENTS.md` and the contracts. Then approve again the contracts whose path or text changed; the other approvals still hold.
 - **Uninstall:** delete `~/.claude/skills/workspace` and `~/.claude/mwp-state`. Your projects aren't affected.
 
 ## Tests

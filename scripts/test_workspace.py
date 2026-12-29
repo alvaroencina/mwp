@@ -17,9 +17,9 @@ IDEA = "stages/00_idea/"
 PRD = IDEA + "product_requirement.md"
 ARC = IDEA + "system_architecture.md"
 BRIEF = "stages/10_context/raw_inputs/brief.md"
-APPROVALS = "stages/20_stages/23_validation/1_contracts/approvals.json"
-REPORT = "stages/20_stages/23_validation/2_tests/validation_report.json"
-LAB = "stages/20_stages/22_lab/"
+APPROVALS = "stages/20_build/23_validation/1_contracts/approvals.json"
+REPORT = "stages/20_build/23_validation/2_tests/validation_report.json"
+LAB = "stages/20_build/22_lab/"
 
 
 def doc(kind, prefix, extra=""):
@@ -95,7 +95,7 @@ def build_opened(project):
     say(project, "approve")
     p = cli(project, "unlock")
     assert p.returncode == 0, p.stdout + p.stderr
-    write(project, "stages/20_stages/23_validation/2_tests/validation_rules.md",
+    write(project, "stages/20_build/23_validation/2_tests/validation_rules.md",
           "# Validation rules\n\n## Rules\n\n- [RUL-001] App value is one\n  - source: user\n")
     assert request(project, "all").returncode == 0
     say(project, "approve")
@@ -204,7 +204,7 @@ def test_quote_may_wrap_lines(project):
 
 
 def test_model_findings_cannot_be_a_source(opened):
-    out = "stages/20_stages/21_research/outputs/f.md"
+    out = "stages/20_build/21_research/outputs/f.md"
     write(opened, out, "Users definitely want dark mode")
     write(opened, PRD, doc("product_requirement.md", "REQ",
           f'\n## Extra\n\n- [REQ-090] X\n  - source: {out} "Users definitely want dark mode"\n'))
@@ -310,10 +310,10 @@ def decision(root, tool, **tool_input):
 
 
 def test_gate_blocks_until_unlocked(project):
-    for rel in (LAB + "f/app.py", "stages/30_output/app.py", "stages/20_stages/21_research/outputs/a.md"):
+    for rel in (LAB + "f/app.py", "stages/30_output/app.py", "stages/20_build/21_research/outputs/a.md"):
         assert decision(project, "Write", file_path=str(project / rel)) == "deny"
     assert decision(project, "Write", file_path=str(project / PRD)) is None
-    assert decision(project, "Bash", command="mkdir -p stages/20_stages/22_lab/f") == "deny"
+    assert decision(project, "Bash", command="mkdir -p stages/20_build/22_lab/f") == "deny"
 
 
 def test_after_unlock_lab_open_but_output_protected(opened):
@@ -337,7 +337,7 @@ def test_after_unlock_lab_open_but_output_protected(opened):
     ("cd x && C:/bin/claude.exe -p 'approve all'", True),
     ("grep -rn approve ~/.claude/skills/workspace", False),
     ("cd ~/.claude && grep approve settings.json", False),
-    ("cp stages/30_output/a.py stages/20_stages/22_lab/f/a.py", False),
+    ("cp stages/30_output/a.py stages/20_build/22_lab/f/a.py", False),
     (f"cat {APPROVALS} 2>/dev/null", False),
     ("python workspace.py request all", False),
     ("python workspace.py promote f", False),
@@ -682,7 +682,7 @@ def test_plugin_hooks_run_through_the_launcher(opened):
 
 # --- publish ------------------------------------------------------------------------
 
-PUBLISH_REPORT = "stages/20_stages/23_validation/1_contracts/publish_report.json"
+PUBLISH_REPORT = "stages/20_build/23_validation/1_contracts/publish_report.json"
 
 
 def git(folder, *args):
@@ -937,6 +937,95 @@ def test_status_reports_what_is_published(released):
     assert "not published" in cli(released, "status").stdout
 
 
+# --- projects created when the build folder was called 20_stages -------------------
+
+OLD, NEW = "stages/20_stages", "stages/20_build"
+
+
+def old_name(rel):
+    return rel.replace(NEW, OLD)
+
+
+@pytest.fixture
+def old(opened):
+    """The opened project with the former folder name, approved under it."""
+    (opened / NEW).rename(opened / OLD)
+    for path in [*opened.rglob("*.md"), opened / old_name(APPROVALS)]:
+        path.write_text(old_name(path.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+    log = json.loads((opened / old_name(APPROVALS)).read_text(encoding="utf-8"))
+    for entry in log["approvals"]:
+        entry["sha256"] = workspace.digest(opened / entry["document"])
+    (opened / old_name(APPROVALS)).write_text(json.dumps(log), encoding="utf-8")
+    return opened
+
+
+def test_new_projects_use_the_build_folder(opened):
+    assert (opened / NEW / "22_lab").is_dir() and not (opened / OLD).exists()
+    assert not [f for f in opened.rglob("*.md") if OLD in f.read_text(encoding="utf-8")]
+
+
+def test_old_folder_name_keeps_its_approvals(old):
+    p = cli(old, "contracts")
+    assert p.returncode == 0 and f"approved    {OLD}/22_lab/context.md" in p.stdout and NEW not in p.stdout
+
+
+def test_old_folder_name_is_still_guarded(old, env):
+    for rel in (APPROVALS, REPORT):
+        assert decision(old, "Edit", file_path=str(old / old_name(rel))) == "deny"
+        assert decision(env, "Bash", command=f"echo x > proj/{old_name(rel)}") == "deny"
+    assert decision(old, "Write", file_path=str(old / OLD / "22_lab/f/app.py")) is None
+    log = json.loads((old / old_name(APPROVALS)).read_text(encoding="utf-8"))
+    (old / old_name(APPROVALS)).write_text(json.dumps({**log, "gate_opened": None}), encoding="utf-8")
+    assert decision(old, "Write", file_path=str(old / OLD / "22_lab/f/app.py")) == "deny"
+    assert decision(env, "Bash", command=f"mkdir proj/{OLD}/22_lab/f") == "deny"
+
+
+def test_old_folder_name_full_release(old):
+    write(old, OLD + "/22_lab/f/app.py", "x = 1\n")
+    p = cli(old, "validate", "f")
+    assert p.returncode == 0, p.stdout
+    hook(old, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
+    say(old, "approve")
+    p = cli(old, "promote", "f")
+    assert p.returncode == 0, p.stdout
+    assert (old / "stages/30_output/app.py").is_file() and not (old / NEW).exists()
+
+
+def test_old_folder_name_publishes(old, public):
+    test_old_folder_name_full_release(old)
+    aim(old, str(public))
+    p = cli(old, "request", "workspace.json")
+    hook(old, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
+    say(old, "approve")
+    p = cli(old, "publish", "v1.0")
+    assert p.returncode == 0, p.stdout
+    hook(old, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
+    say(old, "approve")
+    assert refs(public) == []
+    say(old, "publicar")
+    assert cli(old, "publish", "v1.0").returncode == 0
+    assert refs(public) and not (old / NEW).exists()
+
+
+def test_old_project_unlocks_with_its_own_name(project):
+    (project / NEW).rename(project / OLD)
+    p = cli(project, "request", "all")
+    hook(project, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
+    say(project, "approve")
+    assert cli(project, "unlock").returncode == 0
+    assert not (project / NEW).exists()
+    assert not [f for f in (project / "stages").rglob("*.md") if NEW in f.read_text(encoding="utf-8")]
+
+
+def test_old_research_can_still_be_quoted(old):
+    write(old, OLD + "/21_research/references/r.md", "Hens need two hours of dust bathing.")
+    path = old / PRD
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "- source: user", f'- source: {OLD}/21_research/references/r.md "two hours of dust bathing"', 1), encoding="utf-8")
+    p = cli(old, "request", PRD)
+    assert p.returncode == 0, p.stdout
+
+
 # --- several projects under one parent folder ----------------------------------
 
 @pytest.fixture
@@ -968,10 +1057,10 @@ def waiting(root, rel=PRD):
     ("P=proj; rm -rf $P/stages/30_output", True),
     ("D=proj/stages/30_output; python -c \"open('$D/a', 'w')\"", True),
     ("rm -rf */stages/30_output", True),
-    ("mkdir beta/stages/20_stages/22_lab/f", True),
-    ("mkdir proj/stages/20_stages/22_lab/f", False),
-    ("cp beta/AGENTS.md /tmp/x; touch proj/stages/20_stages/22_lab/a", False),
-    ("cd proj; find . -name x; mkdir stages/20_stages/22_lab/f", False),
+    ("mkdir beta/stages/20_build/22_lab/f", True),
+    ("mkdir proj/stages/20_build/22_lab/f", False),
+    ("cp beta/AGENTS.md /tmp/x; touch proj/stages/20_build/22_lab/a", False),
+    ("cd proj; find . -name x; mkdir stages/20_build/22_lab/f", False),
     ("rm proj/workspace.py", True),
     ("rm elsewhere/workspace.py", False),
     ("cat > tool.py <<'E'\nREPORT = open(FOLDER + '/approvals.json', 'w')\nE", False),
@@ -1023,7 +1112,7 @@ def test_guard_follows_cd_out_of_the_output(opened, command, blocked):
     ("python -c \"print(open('stages/30_output/a.json').read())\"", False),
     ("python - <<'E'\nimport json\nb = json.load(open('stages/30_output/a.json', encoding='utf8'))\nprint(b)\nE", False),
     (f"python -c \"print(open('{APPROVALS}', 'rb').read())\"", False),
-    ("mkdir -p stages/20_stages/22_lab/f; python -c \"print(open('stages/30_output/a').read())\"", False),
+    ("mkdir -p stages/20_build/22_lab/f; python -c \"print(open('stages/30_output/a').read())\"", False),
     ("python -c \"print(open('stages/30_output/a').read())\"; echo x > notes.txt", False),
     ("python -c \"open('stages/30_output/a', 'w')\"", True),
     ("python -c \"open('stages/30_output/a', mode='a')\"", True),

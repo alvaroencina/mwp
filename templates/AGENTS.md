@@ -25,7 +25,7 @@ Optional: if the `uso-tokens` skill is available, use it with `--project .` when
 | `workspace.json` | Test commands, security level, triggers, publish destination |
 | `stages/00_idea/` | What we agreed to build |
 | `stages/10_context/` | Session log, to-dos, raw inputs from the user |
-| `stages/20_stages/` | Research, then lab, then validation |
+| `stages/20_build/` | Research, then lab, then validation |
 | `stages/30_output/` | Latest approved working version |
 | `stages/90_archive/` | Previous approved versions |
 

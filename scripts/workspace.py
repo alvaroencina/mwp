@@ -32,9 +32,11 @@ DELETE_LISTS = (".workspace-delete", ".mwp-delete")
 
 IDEA = "stages/00_idea"
 CONTEXT = "stages/10_context"
-RESEARCH = "stages/20_stages/21_research"
-LAB = "stages/20_stages/22_lab"
-VALIDATION = "stages/20_stages/23_validation"
+BUILD = "stages/20_build"
+OLD_BUILD = "stages/20_stages"  # its name in projects created before version 2.6.2
+RESEARCH = BUILD + "/21_research"
+LAB = BUILD + "/22_lab"
+VALIDATION = BUILD + "/23_validation"
 CONTRACTS = VALIDATION + "/1_contracts"
 TESTS = VALIDATION + "/2_tests"
 OUTPUT = "stages/30_output"
@@ -85,7 +87,7 @@ FIRST_LOG_REMINDER = 3  # unlogged edits before the first reminder, so tiny fixe
 LOG_REMINDER_EDITS = 15  # after the first reminder, wait for this many more edits
 
 STAGE_CONTEXTS = {
-    "stages/20_stages/context.md": """# Stages: contract
+    "stages/20_build/context.md": """# Build: contract
 
 ## Inputs
 
@@ -104,7 +106,7 @@ Work moves from research to lab to validation. Contracts are checked before test
 ## Inputs
 
 - `stages/00_idea/`: what we need to learn, and why
-- `stages/20_stages/21_research/references/`: source material, saved as found
+- `stages/20_build/21_research/references/`: source material, saved as found
 
 ## Process
 
@@ -112,14 +114,14 @@ Collect sources in references, then write findings that cite them. Findings that
 
 ## Outputs
 
-- `stages/20_stages/21_research/outputs/`: findings for the lab
+- `stages/20_build/21_research/outputs/`: findings for the lab
 """,
     LAB + "/context.md": """# Lab: contract
 
 ## Inputs
 
 - `stages/00_idea/`: scope and architecture
-- `stages/20_stages/21_research/outputs/`: findings
+- `stages/20_build/21_research/outputs/`: findings
 
 ## Process
 
@@ -127,15 +129,15 @@ One folder per feature, holding only new or changed files with the same paths as
 
 ## Outputs
 
-- `stages/20_stages/22_lab/`: feature folders ready to validate
+- `stages/20_build/22_lab/`: feature folders ready to validate
 """,
     VALIDATION + "/context.md": """# Validation: contract
 
 ## Inputs
 
-- `stages/20_stages/23_validation/1_contracts/`: approvals and data schemas
-- `stages/20_stages/23_validation/2_tests/`: rules and tests
-- `stages/20_stages/22_lab/`: the feature to check
+- `stages/20_build/23_validation/1_contracts/`: approvals and data schemas
+- `stages/20_build/23_validation/2_tests/`: rules and tests
+- `stages/20_build/22_lab/`: the feature to check
 
 ## Process
 
@@ -143,13 +145,13 @@ The script checks contracts, then policy, data and tests. No model decides the r
 
 ## Outputs
 
-- `stages/20_stages/23_validation/2_tests/`: the validation report, with file-level reasons
+- `stages/20_build/23_validation/2_tests/`: the validation report, with file-level reasons
 """,
     OUTPUT + "/context.md": """# Output: contract
 
 ## Inputs
 
-- `stages/20_stages/23_validation/2_tests/`: a passing report approved by the user
+- `stages/20_build/23_validation/2_tests/`: a passing report approved by the user
 
 ## Process
 
@@ -228,6 +230,12 @@ def find_root(start):
     return None
 
 
+def local(root, text):
+    """A path, or text with paths, using this project's name for the build folder."""
+    old = (root / APPROVALS.replace(BUILD, OLD_BUILD)).is_file() and not (root / APPROVALS).is_file()
+    return text.replace(BUILD, OLD_BUILD) if old else text
+
+
 def config_name(root):
     return next((n for n in CONFIGS if (root / n).is_file()), CONFIGS[0])
 
@@ -279,12 +287,12 @@ def load_config(root):
 
 def load_approvals(root):
     data = {"pending": {}, "approvals": [], "gate_opened": None, "released": None, "published": []}
-    path = root / APPROVALS
+    path = root / local(root, APPROVALS)
     if path.exists():
         try:
             data.update(json.loads(read(path)))
         except ValueError as e:
-            raise Problem(f"{APPROVALS} is not valid JSON: {e}")
+            raise Problem(f"{local(root, APPROVALS)} is not valid JSON: {e}")
     return data
 
 
@@ -296,8 +304,8 @@ def documents(root, opened):
     docs += [p.relative_to(root).as_posix() for p in sorted((root / IDEA).rglob("*"))
              if p.is_file() and p.name != ".gitkeep"]
     if opened:
-        docs += list(STAGE_CONTEXTS) + [TESTS + "/validation_rules.md"]
-        docs += [p.relative_to(root).as_posix() for p in sorted((root / CONTRACTS / "schemas").glob("*.json"))]
+        docs += [local(root, rel) for rel in (*STAGE_CONTEXTS, TESTS + "/validation_rules.md")]
+        docs += [p.relative_to(root).as_posix() for p in sorted((root / local(root, CONTRACTS) / "schemas").glob("*.json"))]
     return list(dict.fromkeys(docs))
 
 
@@ -354,7 +362,7 @@ def source_error(root, rel, source):
         return 'source must be user, or a file path followed by an exact "quote"'
     name, quote = match.groups()
     target = relative(root, root / name)
-    citable = target and target.startswith((CONTEXT + "/raw_inputs/", RESEARCH + "/references/"))
+    citable = target and target.startswith((CONTEXT + "/raw_inputs/", local(root, RESEARCH) + "/references/"))
     if target == PRD:
         citable = rel != PRD
     elif target == ARC:
@@ -494,7 +502,7 @@ def check_document(root, rel):
             data = json.loads(read(path))
         except ValueError as e:
             return [f"not valid JSON: {e}"]
-        if rel.startswith(CONTRACTS + "/schemas/"):
+        if rel.startswith(local(root, CONTRACTS) + "/schemas/"):
             return schema_errors(data)
         return policy_errors(data) if path.name == "policy.json" else []
     if path.suffix != ".md":
@@ -650,7 +658,7 @@ def record(root, names, message, session):
             approved.append(rel)
         else:
             changed.append(rel)
-    write_json(root / APPROVALS, log)
+    write_json(root / local(root, APPROVALS), log)
     return approved, changed
 
 
@@ -680,7 +688,7 @@ def choose(name, publishing, root, waiting):
 
     `waiting` holds the documents each project requested in this session; `root` is the current project."""
     def pending(project):
-        return [d for d in load_approvals(project)["pending"] if d != PUBLISH_REPORT]
+        return [d for d in load_approvals(project)["pending"] if d != local(project, PUBLISH_REPORT)]
 
     named = [project for project in waiting if name and project.name.lower() == name.lower()]
     if named:
@@ -724,7 +732,7 @@ def cmd_init(args):
     create(target, {k: v.replace("{{NAME}}", name) for k, v in files.items()})
     write_json(target / CONFIGS[0], {"name": name, "security": {"level": "", "reason": ""}, "test_commands": [],
                                      "data_contracts": [], "required_files": [], "triggers": DEFAULT_TRIGGERS})
-    write_json(target / APPROVALS, {"pending": {}, "approvals": [], "gate_opened": None})
+    write_json(target / local(target, APPROVALS), {"pending": {}, "approvals": [], "gate_opened": None})
     shutil.copyfile(__file__, target / SCRIPTS[0])
     say_project(target)
     print(f"Created {name}. Next: build {IDEA}/ with the user.")
@@ -769,7 +777,7 @@ def cmd_contracts(root, args):
         for error in r["errors"]:
             print(f"            {error}")
     failed = unmet(result)
-    write_json(root / CONTRACT_REPORT, {"passed": not failed, "documents": result})
+    write_json(root / local(root, CONTRACT_REPORT), {"passed": not failed, "documents": result})
     print(f"{'FAILED' if failed else 'PASSED'}: {len(result) - len(failed)} of {len(result)} contracts valid and approved")
     return 1 if failed else 0
 
@@ -814,7 +822,7 @@ def mark_pending(root, names):
     log = load_approvals(root)
     for rel in names:
         log["pending"][rel] = {"sha256": digest(root / rel), "at": now()}
-    write_json(root / APPROVALS, log)
+    write_json(root / local(root, APPROVALS), log)
     say_project(root)
     for rel in names:
         print(f"[workspace] awaiting approval: {rel}")
@@ -828,7 +836,7 @@ def cmd_approve(root, args):
         print("Nothing is awaiting approval.")
     for rel in list(pending):
         question = f"Approve {rel}?"
-        if rel == PUBLISH_REPORT and (root / rel).is_file():
+        if rel == local(root, PUBLISH_REPORT) and (root / rel).is_file():
             report = json.loads(read(root / rel))
             question = f"Publish {report['version']} to {report['repository']}?"
         if input(f"{question} [y/N] ").strip().lower() in ("y", "yes", "s", "si", "sí"):
@@ -850,9 +858,9 @@ def cmd_unlock(root, args):
                                              "before release\n  - source: user -->\n")
     for folder in (RESEARCH + "/references", RESEARCH + "/outputs", TESTS + "/tests", ARCHIVE):
         files[folder + "/.gitkeep"] = ""
-    create(root, files)
+    create(root, {local(root, rel): local(root, text) for rel, text in files.items()})
     log["gate_opened"] = now()
-    write_json(root / APPROVALS, log)
+    write_json(root / local(root, APPROVALS), log)
     context = root / "context.md"
     if context.is_file():  # replaces only the untouched template lines
         text = read(context).replace(
@@ -868,16 +876,16 @@ def cmd_unlock(root, args):
 
 def assemble(root, feature):
     """Files of the candidate version: current output, plus the feature, minus its deletions."""
-    folder = root / LAB / feature
+    folder = root / local(root, LAB) / feature
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", feature) or not folder.is_dir():
-        raise Problem(f"feature not found: {LAB}/{feature}")
+        raise Problem(f"feature not found: {local(root, LAB)}/{feature}")
     if (folder / "context.md").exists():
         raise Problem("a feature can't have a context.md at its root; that name belongs to the output stage")
     changes, files = product_files(folder), product_files(root / OUTPUT)
     deletions = [x.strip().replace("\\", "/") for n in DELETE_LISTS if (folder / n).exists()
                  for x in read(folder / n).splitlines() if x.strip()]
     if not changes and not deletions:
-        raise Problem(f"{LAB}/{feature} has nothing to promote")
+        raise Problem(f"{local(root, LAB)}/{feature} has nothing to promote")
     for name in deletions:
         if name not in files:
             raise Problem(f"the delete list names a file that is not in the output: {name}")
@@ -916,10 +924,10 @@ def policy_findings(root, files):
 def data_findings(root, files):
     findings = []
     for entry in load_config(root).get("data_contracts", []):
-        name, schema = entry["data"], root / CONTRACTS / "schemas" / entry["schema"]
+        name, schema = entry["data"], root / local(root, CONTRACTS) / "schemas" / entry["schema"]
         if name not in files:
             findings.append(f"{name}: data file is missing")
-        elif relative(root / CONTRACTS / "schemas", schema) is None or not schema.is_file():
+        elif relative(root / local(root, CONTRACTS) / "schemas", schema) is None or not schema.is_file():
             findings.append(f"{name}: schema not found: {entry['schema']}")
         else:
             try:
@@ -941,7 +949,7 @@ def test_findings(root, files):
         build.mkdir()
         copy_files(files, build)
         for command in config.get("test_commands", []):
-            values = {"{python}": sys.executable, "{tests}": str(root / TESTS / "tests")}
+            values = {"{python}": sys.executable, "{tests}": str(root / local(root, TESTS) / "tests")}
             argv = [re.sub(r"\{python\}|\{tests\}", lambda m: values[m.group(0)], part) for part in command]
             argv[0] = shutil.which(argv[0]) or argv[0]
             shown = " ".join(command)
@@ -962,7 +970,7 @@ def test_findings(root, files):
 
 
 def test_manifest(root):
-    return manifest(product_files(root / TESTS / "tests"))
+    return manifest(product_files(root / local(root, TESTS) / "tests"))
 
 
 def cmd_validate(root, args):
@@ -988,19 +996,19 @@ def cmd_validate(root, args):
     passed = all(c["passed"] for c in checks)
     if passed and before != {"files": manifest(files), "tests": test_manifest(root)}:
         passed = add("unchanged during tests", ["project files changed while the tests were running"])
-    write_json(root / VALIDATION_REPORT, {
+    write_json(root / local(root, VALIDATION_REPORT), {
         "feature": args.feature, "passed": passed, "at": now(), "checks": checks, **before,
         "contracts": {rel: r["sha256"] for rel, r in result.items()}})
     print(f"{'PASSED' if passed else 'FAILED'}: {args.feature}")
     if passed:
-        mark_pending(root, [VALIDATION_REPORT])
+        mark_pending(root, [local(root, VALIDATION_REPORT)])
         print("Ask the user to reply approve to authorize this tested version for release.")
     return 0 if passed else 1
 
 
 def cmd_promote(root, args):
     import shutil
-    path = root / VALIDATION_REPORT
+    path = root / local(root, VALIDATION_REPORT)
     if not path.is_file():
         raise Problem("there is no validation report; run validate first")
     report = json.loads(read(path))
@@ -1014,7 +1022,7 @@ def cmd_promote(root, args):
             or report["contracts"] != {rel: r["sha256"] for rel, r in result.items()}:
         raise Problem("files changed after they were tested; validate again")
     latest = {a["document"]: a["sha256"] for a in load_approvals(root)["approvals"]}
-    if latest.get(VALIDATION_REPORT) != digest(path):
+    if latest.get(local(root, VALIDATION_REPORT)) != digest(path):
         raise Problem("the user has not approved this tested version yet")
 
     output, staged = root / OUTPUT, root / "stages" / ".30_output.new"
@@ -1044,7 +1052,7 @@ def cmd_promote(root, args):
         shutil.rmtree(archived, ignore_errors=True)
     log = load_approvals(root)
     log["released"] = {"feature": args.feature, "sha256": fingerprint(product_files(output)), "at": now()}
-    write_json(root / APPROVALS, log)
+    write_json(root / local(root, APPROVALS), log)
     say_project(root)
     print(f"Promoted {args.feature}: {len(files)} files in {OUTPUT}/")
     if had_version:
@@ -1144,12 +1152,12 @@ def cmd_publish(root, args):
                   "author": f"{author['GIT_AUTHOR_NAME']} <{author['GIT_AUTHOR_EMAIL']}>",
                   "tree": run_git(clone, "write-tree"), **kinds}
 
-        path = root / PUBLISH_REPORT
+        path = root / local(root, PUBLISH_REPORT)
         latest = {a["document"]: a["sha256"] for a in log["approvals"]}
-        if not path.is_file() or json.loads(read(path)) != report or latest.get(PUBLISH_REPORT) != digest(path):
+        if not path.is_file() or json.loads(read(path)) != report or latest.get(local(root, PUBLISH_REPORT)) != digest(path):
             write_json(path, report)
             preview(report, files)
-            mark_pending(root, [PUBLISH_REPORT])
+            mark_pending(root, [local(root, PUBLISH_REPORT)])
             print("Nothing was uploaded. Show the user this preview and ask them to reply: publicar, publish or publier")
             return 0
         run_git(clone, "commit", "-q", "-m", f"{config['name']} {version}", env=author)
@@ -1159,7 +1167,7 @@ def cmd_publish(root, args):
     log = load_approvals(root)  # read again: the upload can take a while
     log["published"].append({"version": version, "repository": repository, "branch": branch, "commit": commit,
                              "sha256": fingerprint(files), "at": now()})
-    write_json(root / APPROVALS, log)
+    write_json(root / local(root, APPROVALS), log)
     say_project(root)
     print(f"Published {version}: {len(files)} files to {repository} ({branch})")
     return 0
@@ -1187,7 +1195,7 @@ def section(text, title):
 
 def features(root):
     current, names = manifest(product_files(root / OUTPUT)), []
-    for folder in sorted((root / LAB).glob("*/")) if (root / LAB).is_dir() else []:
+    for folder in sorted((root / local(root, LAB)).glob("*/")) if (root / local(root, LAB)).is_dir() else []:
         changes = manifest(product_files(folder))
         if not changes or any(current.get(n) != h for n, h in changes.items()):
             names.append(folder.name)
@@ -1214,7 +1222,7 @@ def brief(root):
     pending = [rel for rel, p in log["pending"].items() if (root / rel).is_file() and digest(root / rel) == p["sha256"]]
     if pending:
         lines.append("Waiting for the user's reply: " + ", ".join(
-            rel + (" (reply publicar)" if rel == PUBLISH_REPORT else "") for rel in pending))
+            rel + (" (reply publicar)" if rel == local(root, PUBLISH_REPORT) else "") for rel in pending))
     for rel in result:
         if rel.endswith(".md") and (root / rel).is_file():
             for s in agreed(root / rel):
@@ -1289,7 +1297,7 @@ class Session:
             requested = {e["value"] for e in self.of(root, "requested")}
             try:
                 docs = [d for d in load_approvals(root)["pending"]
-                        if d in requested and (d == PUBLISH_REPORT) is publishing]
+                        if d in requested and (d == local(root, PUBLISH_REPORT)) is publishing]
             except (Problem, OSError, ValueError):  # one unreadable project must not stop an approval in another
                 continue
             if docs:
@@ -1350,7 +1358,7 @@ def on_prompt(data, session):
         notes.append("That reply matched no document requested in this session, so nothing was approved. "
                      "Ask the user which one they mean.")
     pending = load_approvals(root)["pending"]
-    if pending.pop(PUBLISH_REPORT, None):
+    if pending.pop(local(root, PUBLISH_REPORT), None):
         notes.append("A publication preview is waiting. Only the user's reply `publicar`, `publish` or `publier` "
                      "confirms it; `approve` does not.")
     if pending:
@@ -1561,8 +1569,9 @@ class Reach:
 
 
 def blocked_path(rel, opened):
+    shown, rel = rel, rel.replace(OLD_BUILD, BUILD)
     if rel in PROTECTED:
-        return f"{rel} is written only by the project's script"
+        return f"{shown} is written only by the project's script"
     if not opened and any(rel == g or rel.startswith(g + "/") for g in GATED):
         return f"every document in {IDEA}/ must be approved by the user before work starts here"
     if (rel.startswith(OUTPUT + "/") and rel != OUTPUT + "/context.md") or rel.startswith(ARCHIVE + "/"):
@@ -1581,7 +1590,7 @@ def blocked_command(command, cwd, visited):
     reach, values = Reach(command, cwd, visited), {}
 
     def judge(root, rel):
-        return blocked_path(rel, bool(load_approvals(root)["gate_opened"]))
+        return blocked_path(local(root, rel), bool(load_approvals(root)["gate_opened"]))
 
     for part in split_command(command):
         part = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: values.get(m.group(1) or m.group(2), m.group()), part)

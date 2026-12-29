@@ -94,7 +94,7 @@ Placez-les côte à côte dans un dossier commun, chacun avec son propre dépôt
 
 Le dossier `workspaces/` n'est pas un dépôt. Des projets qui en partageraient un partageraient aussi les branches et les changements prêts à être validés, et le travail de l'un pourrait finir dans le commit de l'autre.
 
-Vous pouvez ouvrir la session dans le projet ou dans un dossier parent. Les hooks déterminent à quel projet appartient chaque chemin.
+Vous pouvez ouvrir la session dans le projet ou dans un dossier parent. Les hooks déterminent à quel projet appartient chaque chemin. Si vous utilisez un dossier parent, le skill vous propose d'y ajouter deux éléments : une note dans `CLAUDE.md` qui indique où se trouvent les projets, et le réglage qui évite les worktrees.
 
 ### Publier sans montrer l'espace de travail
 
@@ -145,7 +145,7 @@ Vous choisissez le niveau avec le modèle pendant la construction de l'idée, et
 └── stages/
     ├── 00_idea/              compréhension commune, approuvée en premier
     ├── 10_context/           journal des sessions, tâches, documents d'origine
-    ├── 20_stages/            recherche, laboratoire, validation
+    ├── 20_build/             recherche, laboratoire, validation
     ├── 30_output/            dernière version approuvée qui fonctionne
     └── 90_archive/           versions approuvées précédentes
 ```
@@ -161,13 +161,14 @@ La spécification complète se trouve dans [`SKILL.md`](SKILL.md) et les niveaux
 - `publish` a été testé avec des dépôts Git locaux, pas encore avec GitHub. Faites le premier essai avec un dépôt privé.
 - Avant de publier, le script cherche des secrets, mais seulement dans des formats de clé courants. Il ne peut pas non plus savoir si un dépôt est public ou privé.
 - Le registre des approbations protège contre les erreurs du modèle, pas contre une falsification délibérée.
-- Travaillez avec une seule session à la fois dans chaque projet. Claude Code peut donner à chaque session en arrière-plan sa propre copie (un worktree), et le nouveau contexte y resterait. Les nouveaux projets désactivent cela : deux sessions simultanées pourraient donc écraser leurs modifications. Claude Code lit ce réglage dans le dossier où vous ouvrez la session : pour travailler en arrière-plan, ouvrez-la dans le projet.
+- Travaillez avec une seule session à la fois dans chaque projet. Claude Code peut donner à chaque session en arrière-plan sa propre copie (un worktree), et le nouveau contexte y resterait. Les nouveaux projets désactivent cela : deux sessions simultanées pourraient donc écraser leurs modifications. Claude Code lit ce réglage dans le dossier où vous ouvrez la session : pour travailler en arrière-plan, ouvrez-la dans le projet, ou ajoutez le réglage au dossier parent.
 - Les hooks reconnaissent les commandes du terminal d'après leur texte. Une commande inhabituelle peut leur échapper, et une commande inoffensive qui mentionne une commande bloquée peut être arrêtée.
 
 ## Mettre à jour ou désinstaller
 
 - **Mettre à jour :** exécutez `git pull` dans `~/.claude/skills/workspace`. Les projets existants gardent la copie de `workspace.py` avec laquelle ils ont été créés. Ouvrez ensuite une nouvelle session ou exécutez `/reload-plugins`.
 - **Utiliser `publish` dans un projet existant :** remplacez son `workspace.py` par celui de `~/.claude/skills/workspace/scripts/`. Si le projet utilise `mwp.py`, gardez ce nom. Vos approbations restent valables, mais vous ne pourrez publier qu'à partir de la prochaine version installée avec `promote`.
+- **Projets avec un dossier `20_stages` :** depuis la version 2.6.2, il s'appelle `20_build`. Pour le changer dans un projet existant, renommez le dossier, remplacez son `workspace.py` comme expliqué plus haut et corrigez les mentions dans `AGENTS.md` et dans les contrats. Approuvez ensuite de nouveau les contrats dont le chemin ou le texte a changé ; les autres approbations restent valables.
 - **Désinstaller :** supprimez `~/.claude/skills/workspace` et `~/.claude/mwp-state`. Vos projets ne sont pas touchés.
 
 ## Tests

@@ -6,7 +6,7 @@ license: MIT
 compatibility: Needs Python 3, and Git Bash on Windows. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
-  version: "2.6"
+  version: "2.6.2"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -48,7 +48,7 @@ Commands find the project from the current folder. Use `--project <dir>` before 
 └── stages/
     ├── 00_idea/              shared understanding, approved first
     ├── 10_context/           session_log.md, todo.md, raw_inputs/
-    ├── 20_stages/
+    ├── 20_build/
     │   ├── 21_research/      references/ (source material), outputs/ (findings)
     │   ├── 22_lab/<feature>/ one folder per feature
     │   └── 23_validation/    1_contracts/, 2_tests/
@@ -56,7 +56,7 @@ Commands find the project from the current folder. Use `--project <dir>` before 
     └── 90_archive/           previous approved versions
 ```
 
-Projects created before version 2.2 have `mwp.json`, `mwp.py` and `.mwp-delete` instead. Both sets of names work: use the ones the project has, and don't rename them, because approvals are tied to the file name.
+Projects created before version 2.2 have `mwp.json`, `mwp.py` and `.mwp-delete` instead. Both sets of names work: use the ones the project has, and don't rename them, because approvals are tied to the file name. In the same way, projects created before version 2.6.2 call the build folder `20_stages`. It still works; don't rename it by hand.
 
 Every project has all of these stages. What scales is the content: a small project may have one page of research and one feature.
 
@@ -64,8 +64,26 @@ Every project has all of these stages. What scales is the content: a small proje
 
 1. **Name and place.** Get the name, and a one-line description if it's missing. Projects live side by side in one parent folder, such as `workspaces/<project>`. The parent is a plain folder, not a repository: branches and staged changes belong to a whole repository, so projects sharing one would mix. Confirm the target folder. `init` refuses to overwrite existing files.
 2. **Run `init`.** Save any brief, notes or messages the user supplies in `stages/10_context/raw_inputs/`, word for word, so contracts can quote them.
-3. **Build the idea with the user.** See below. This is the most important step.
-4. **Run `unlock`** once every document is approved. Complete `validation_rules.md` with the user, then request approval of the new stage contracts.
+3. **Prepare the folder sessions are opened from.** If the user opens Claude Code in a parent folder, that folder needs the two additions below. Check whether it has them; if not, show them to the user and add them once they agree.
+4. **Build the idea with the user.** See below. This is the most important step.
+5. **Run `unlock`** once every document is approved. Complete `validation_rules.md` with the user, then request approval of the new stage contracts.
+
+### The folder sessions are opened from
+
+Claude Code reads `worktree.bgIsolation` from the folder where the session was opened, so the project's own setting doesn't apply to a session opened above it. Merge both additions into what is already there, and never add them to the user's home folder.
+
+- In `.claude/settings.local.json`: `"worktree": {"bgIsolation": "none"}`. Tell the user that it covers every project under that folder.
+- In `CLAUDE.md`, with the real path to the projects:
+
+  ```
+  ## workspaces/
+
+  Projects made with the `/workspace` skill are in `workspaces/<project>/`. List the folder to find them.
+
+  Before working on one, change to its folder and read its `AGENTS.md` and `context.md`. They hold its rules, current state and next steps. Only one session at a time works on each project.
+  ```
+
+Don't list the projects by name or copy their status there: each project already holds its own, and a second copy goes out of date.
 
 ## Building the idea
 

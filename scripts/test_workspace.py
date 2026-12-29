@@ -123,6 +123,11 @@ def opened(env, built):
     return Path(shutil.copytree(built / "opened", env / "proj"))
 
 
+@pytest.fixture
+def beta(env, built):
+    return Path(shutil.copytree(built / "project", env / "beta"))
+
+
 def approvals(root):
     return json.loads((root / APPROVALS).read_text(encoding="utf-8"))
 
@@ -930,3 +935,152 @@ def test_status_reports_what_is_published(released):
     assert "Published: v1.0" in out and "not published" not in out
     release(released, "g", {"app.py": "x = 1  # v2\n"})
     assert "not published" in cli(released, "status").stdout
+
+
+# --- several projects under one parent folder ----------------------------------
+
+@pytest.fixture
+def two(opened, beta):
+    """`proj` is open and `beta` isn't unlocked yet; the session runs in the folder above both."""
+    return opened, beta
+
+
+def visit(env, root):
+    hook(env, "PostToolUse", tool_name="Read", tool_input={"file_path": str(root / PRD)})
+
+
+def ask(env, root, *docs):
+    p = cli(root, "request", *docs)
+    assert p.returncode == 0, p.stdout
+    hook(env, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
+
+
+def waiting(root, rel=PRD):
+    return rel in approvals(root)["pending"]
+
+
+@pytest.mark.parametrize("last", ["proj", "beta", None])
+@pytest.mark.parametrize("command, blocked", [
+    # judged by the project each path belongs to, whichever was visited last
+    ("rm -rf proj/stages/30_output", True),
+    ("cd proj && rm -rf stages/30_output", True),
+    ("cd beta && ls; cd ../proj && rm stages/30_output/a", True),
+    ("P=proj; rm -rf $P/stages/30_output", True),
+    ("D=proj/stages/30_output; python -c \"open('$D/a', 'w')\"", True),
+    ("rm -rf */stages/30_output", True),
+    ("mkdir beta/stages/20_stages/22_lab/f", True),
+    ("mkdir proj/stages/20_stages/22_lab/f", False),
+    ("cp beta/AGENTS.md /tmp/x; touch proj/stages/20_stages/22_lab/a", False),
+    ("cd proj; find . -name x; mkdir stages/20_stages/22_lab/f", False),
+    ("rm proj/workspace.py", True),
+    ("rm elsewhere/workspace.py", False),
+    ("cat > tool.py <<'E'\nREPORT = open(FOLDER + '/approvals.json', 'w')\nE", False),
+    ("python -c \"print('a|b', \\\"x\\\")\"; rm proj/stages/30_output/a", True),
+    ("rm -rf elsewhere/stages/30_output", False),
+])
+def test_guard_judges_each_path_by_its_project(two, env, last, command, blocked):
+    if last:
+        visit(env, env / last)
+    assert bool(hook(env, "PreToolUse", tool_name="Bash", tool_input={"command": command})) is blocked
+
+
+def test_guard_understands_git_bash_and_absolute_paths(two, env):
+    path = (two[0] / "stages/30_output").as_posix()
+    paths = [path] + (["/" + path[0].lower() + path[2:]] if os.name == "nt" else [])
+    for p in paths:
+        for command in (f"rm -rf {p}", f"cd {p} && rm a", f'cd "{p}/.." && rm -rf 30_output'):
+            assert decision(env, "Bash", command=command) == "deny", command
+
+
+@pytest.mark.parametrize("command, blocked", [
+    ("cd {root} && echo x >> stages/10_context/session_log.md", False),
+    ("cd ../..; echo x >> stages/10_context/session_log.md", False),
+    ("echo x > app.py", True),
+    ("cd ../..; cd stages/30_output; rm app.py", True),
+    ("cd missing-folder; rm app.py", True),
+    ("(cd ../.. && ls); rm app.py", True),
+    ("cd ../.. && cd - && rm app.py", True),
+])
+def test_guard_follows_cd_out_of_the_output(opened, command, blocked):
+    out = hook(opened, "PreToolUse", cwd=opened / "stages/30_output", tool_name="Bash",
+               tool_input={"command": command.format(root=opened.as_posix())})
+    assert bool(out) is blocked
+
+
+@pytest.mark.parametrize("command, blocked", [
+    ("python -c \"print(open('stages/30_output/a.json').read())\"", False),
+    ("python - <<'E'\nimport json\nb = json.load(open('stages/30_output/a.json', encoding='utf8'))\nprint(b)\nE", False),
+    (f"python -c \"print(open('{APPROVALS}', 'rb').read())\"", False),
+    ("mkdir -p stages/20_stages/22_lab/f; python -c \"print(open('stages/30_output/a').read())\"", False),
+    ("python -c \"print(open('stages/30_output/a').read())\"; echo x > notes.txt", False),
+    ("python -c \"open('stages/30_output/a', 'w')\"", True),
+    ("python -c \"open('stages/30_output/a', mode='a')\"", True),
+    ("python -c \"open('stages/30_output/a', 'r+b')\"", True),
+    ("python -c \"open(str('stages/30_output/a'), 'w')\"", True),
+    ("python -c \"from pathlib import Path; Path('stages/30_output/a').open('w')\"", True),
+    ("python -c \"import sys; m = sys.argv[1]; open('stages/30_output/a', m)\" w", True),
+    ("python -c \"print(1)\" > stages/30_output/a", True),
+    ("python -c \"print(1)\"; rm stages/30_output/a", True),
+    ("bash -c \"cd stages; rm 30_output/a\"", True),
+])
+def test_guard_tells_reading_scripts_from_writing_ones(opened, command, blocked):
+    assert (decision(opened, "Bash", command=command) == "deny") is blocked
+
+
+def test_approval_survives_visiting_another_project(two, env):
+    proj, beta = two
+    ask(env, proj, PRD)
+    visit(env, beta)
+    out = say(env, "approve")
+    assert not waiting(proj) and "proj" in out["systemMessage"]
+
+
+@pytest.mark.parametrize("text, approved", [("approve", None), ("approve all", None),
+                                            ("approve product_requirement", None), ("approve proj", "proj"),
+                                            ("aprobado beta", "beta"), ("approve other", None)])
+def test_two_projects_waiting_need_a_name(two, env, text, approved):
+    proj, beta = two
+    ask(env, proj, PRD), ask(env, beta, PRD)
+    context = say(env, text)["hookSpecificOutput"]["additionalContext"]
+    assert waiting(proj) is (approved != "proj") and waiting(beta) is (approved != "beta")
+    if not approved:
+        assert "approve proj" in context and "approve beta" in context
+
+
+def test_document_name_that_only_one_project_awaits(two, env):
+    proj, beta = two
+    ask(env, proj, PRD), ask(env, beta, ARC)
+    say(env, "approve product_requirement")
+    assert not waiting(proj) and waiting(beta, ARC)
+
+
+def test_request_from_another_session_is_not_approved_from_above(two, env):
+    proj, beta = two
+    assert cli(proj, "request", PRD).returncode == 0
+    visit(env, proj), visit(env, beta)
+    say(env, "approve")
+    assert waiting(proj)
+
+
+def test_publish_reply_reaches_the_project_that_asked(released, beta, public, env):
+    p = cli(released, "publish", "v1.0")
+    hook(env, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={"stdout": p.stdout})
+    visit(env, beta)
+    say(env, "publicar")
+    assert cli(released, "publish", "v1.0").returncode == 0
+    assert refs(public)
+
+
+@pytest.mark.parametrize("text, chosen", [("publicar", []), ("publicar mañana", []), ("publicar beta", ["beta"])])
+def test_two_previews_need_a_name(two, env, text, chosen):
+    for root in two:
+        write(root, workspace.PUBLISH_REPORT, json.dumps({"version": "v1", "repository": "x"}))
+        workspace.mark_pending(root, [workspace.PUBLISH_REPORT])
+        hook(env, "PostToolUse", tool_name="Bash", tool_input={"command": "x"}, tool_response={
+            "stdout": f"[workspace] project: {root}\n[workspace] awaiting approval: {workspace.PUBLISH_REPORT}"})
+    say(env, text)
+    assert [r.name for r in two if not waiting(r, workspace.PUBLISH_REPORT)] == chosen
+
+
+def test_scheduled_publish_reply_with_a_name_is_blocked(opened):
+    assert decision(opened, "CronCreate", prompt="publicar proj", cron="* * * * *") == "deny"

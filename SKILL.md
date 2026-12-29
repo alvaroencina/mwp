@@ -6,7 +6,7 @@ license: MIT
 compatibility: Needs Python 3, and Git Bash on Windows. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
-  version: "2.4"
+  version: "2.5"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -98,7 +98,7 @@ Every statement in these documents needs an ID and a source:
 ## Approvals
 
 1. Show the user the document, and point out the `source: user` items and deferred questions.
-2. Run `request <document>` and ask the user to reply **`approve`** (`aprobado` and `approuvé` also work). When several are waiting, that approves everything requested in this session; `approve <document>` and `approve all` also work.
+2. Run `request <document>` and ask the user to reply **`approve`** (`aprobado` and `approuvé` also work). When several are waiting, that approves everything requested in this session; `approve <document>` and `approve all` also work. If several projects are waiting in the same session, nothing is approved until the user names one: `approve <project folder>`, or `publicar <project folder>` for a publication.
 3. A hook records the approval from the user's own message. Check the confirmation before continuing.
 
 Only an explicit reply counts. If the user says "looks good" or "approve, but change X", nothing is recorded: make the change if there is one, request again, and ask for a clear answer. Never write to `approvals.json`, and never describe something as approved or closed before the script confirms it.

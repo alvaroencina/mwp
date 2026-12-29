@@ -665,23 +665,40 @@ def resolve(name, options):
 REPLY = re.compile(r"(?:approved?|aprobad[oa]|apruebo|aprobar|approuvée?|(?:j['\u2019])?approuve)(?:\s+(\S+))?\s*[.!]*", re.I)
 
 
-def approval_reply(prompt, pending, requested):
-    """Documents this exact reply approves, or None if it isn't an explicit approval."""
+ALL = ("all", "todo", "todos", "tout", "tous")
+
+
+def read_reply(pattern, prompt):
+    """What an explicit reply names ("" if nothing), or None if it isn't that reply."""
     import unicodedata
-    match = REPLY.fullmatch(unicodedata.normalize("NFC", prompt.strip()))  # é can arrive as two characters
-    if not match:
-        return None
-    target = (match.group(1) or "").rstrip(".!")
-    if not target:
-        return [d for d in pending if d in requested]
-    if target.lower() in ("all", "todo", "todos", "tout", "tous"):
-        return list(pending)
-    one = resolve(target, pending)
-    return [one] if one else []
+    match = pattern.fullmatch(unicodedata.normalize("NFC", prompt.strip()))  # é can arrive as two characters
+    return (match.group(1) or "").rstrip(".!") if match else None
+
+
+def choose(name, publishing, root, waiting):
+    """The project and documents a reply approves. The project is None if more than one could be meant.
+
+    `waiting` holds the documents each project requested in this session; `root` is the current project."""
+    def pending(project):
+        return [d for d in load_approvals(project)["pending"] if d != PUBLISH_REPORT]
+
+    named = [project for project in waiting if name and project.name.lower() == name.lower()]
+    if named:
+        return (named[0], waiting[named[0]]) if len(named) == 1 else (None, [])
+    if name and publishing:
+        return root, []
+    if name and name.lower() not in ALL:
+        found = [(project, resolve(name, pending(project))) for project in dict.fromkeys([root, *waiting])]
+        found = [(project, [rel]) for project, rel in found if rel]
+        return found[0] if len(found) == 1 else (None if found else root, [])
+    if len(waiting) > 1:
+        return None, []
+    project = next(iter(waiting), root)
+    return project, pending(project) if name else waiting.get(project, [])
 
 
 # Publishing has its own reply, so approving a document never makes anything public.
-PUBLISH_REPLY = re.compile(r"(?:publish|publicar|publier)\s*[.!]*", re.I)
+PUBLISH_REPLY = re.compile(r"(?:publish|publicar|publier)(?:\s+(\S+))?\s*[.!]*", re.I)
 
 
 # --- commands --------------------------------------------------------------------
@@ -1262,6 +1279,23 @@ class Session:
                 return Path(event["root"])
         return None
 
+    def projects(self):
+        return [Path(r) for r in dict.fromkeys(e["root"] for e in self.events if e["kind"] == "project") if find_root(r)]
+
+    def waiting(self, publishing):
+        """Documents requested in this session that still wait for the user, by project."""
+        out = {}
+        for root in self.projects():
+            requested = {e["value"] for e in self.of(root, "requested")}
+            try:
+                docs = [d for d in load_approvals(root)["pending"]
+                        if d in requested and (d == PUBLISH_REPORT) is publishing]
+            except (Problem, OSError, ValueError):  # one unreadable project must not stop an approval in another
+                continue
+            if docs:
+                out[root] = docs
+        return out
+
     def enter(self, root):
         """Make this the active project. Returns the resume brief the first time."""
         if self.active() != root:
@@ -1287,28 +1321,35 @@ def on_prompt(data, session):
     root = find_root(data.get("cwd") or ".") or session.active()
     if not root:
         return {}
-    notes, message = [session.enter(root)], None
-    pending = load_approvals(root)["pending"]
-    requested = {e["value"] for e in session.of(root, "requested")}
     prompt = data.get("prompt") or ""
-    publishing = PUBLISH_REPLY.fullmatch(prompt.strip())
-    if publishing:
-        chosen = [rel for rel in (PUBLISH_REPORT,) if rel in pending and rel in requested]
-    else:
-        chosen = approval_reply(prompt, [rel for rel in pending if rel != PUBLISH_REPORT], requested)
+    name = read_reply(PUBLISH_REPLY, prompt)
+    publishing = name is not None
+    if not publishing:
+        name = read_reply(REPLY, prompt)
+    waiting, chosen = session.waiting(publishing), []
+    if name is not None:
+        project, chosen = choose(name, publishing, root, waiting)
+        root = project or root
+    notes, message = [session.enter(root)], None
     if chosen:
         approved, changed = record(root, chosen, prompt.strip(), data.get("session_id"))
         if approved:
-            message = "Workspace: publication confirmed" if publishing else "Workspace approved: " + ", ".join(approved)
+            message = (f"Workspace: publication of {root.name} confirmed" if publishing
+                       else f"Workspace approved in {root.name}: " + ", ".join(approved))
             notes.append("The user confirmed the publication. Run the same publish command again to upload it."
                          if publishing else f"The user approved these exact versions: {', '.join(approved)}.")
         if changed:
             message = (message + ". " if message else "Workspace ") + "not approved, changed since requested: " + ", ".join(changed)
             notes.append(f"NOT approved because they changed after the request: {', '.join(changed)}. Request them again.")
-        pending = load_approvals(root)["pending"]
-    elif chosen is not None and pending:
+    elif name is not None and len(waiting) > 1:
+        verb = "publish" if publishing else "approve"
+        choices = " or ".join(f"`{verb} {project.name}`" for project in waiting)
+        message = f"Workspace: nothing approved, several projects are waiting. Reply {choices}"
+        notes.append(f"Several projects are waiting, so nothing was approved. Ask the user to reply {choices}.")
+    elif name is not None and (waiting or load_approvals(root)["pending"]):
         notes.append("That reply matched no document requested in this session, so nothing was approved. "
                      "Ask the user which one they mean.")
+    pending = load_approvals(root)["pending"]
     if pending.pop(PUBLISH_REPORT, None):
         notes.append("A publication preview is waiting. Only the user's reply `publicar`, `publish` or `publier` "
                      "confirms it; `approve` does not.")
@@ -1406,7 +1447,11 @@ GATED = (RESEARCH, LAB, TESTS, OUTPUT)
 WRITES = re.compile(r"(?:^|[\s(;&|'\"])(?:rm|rmdir|del|mv|move|tee|touch|mkdir|truncate|dd|ln|install|ni|ri|rsync|"
                     r"sed\s+(?:-\S+\s+)*-i\S*|git\s+(?:checkout|restore|clean)|"
                     r"(?:set|add|clear|new|remove|move|rename)-(?:content|item)|out-file)(?=\s|$)|"
-                    r"open\(|\bwrite|unlink|rmtree|\bdump\(", re.I)
+                    r"\bwrite|unlink|rmtree|\bdump\(|\bo_(?:wronly|rdwr)\b|"
+                    # open() only when its mode writes, or is a variable that could
+                    r"open\(\s*['\"][rbt]*[wax+][rwbtax+]*['\"]\s*[,)]|"
+                    r"open\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?"
+                    r"(?:['\"][rbt]*[wax+][rwbtaxu+]*['\"]|['\"]\+?>|[a-z_]\w*\s*[,)])", re.I)
 COPIES = re.compile(r"^\s*(?:cp|copy|copy-item|cpi)\s", re.I)
 INLINE = re.compile(r"\b(?:python[\d.]*|py|node|perl|ruby)(?:\.exe)?[\"']?\s+(?:-(?=\s|$)|-c\b|-e\b|-I\s+-|<<)", re.I)
 
@@ -1421,16 +1466,94 @@ SAVED_TEXT = re.compile(r"^([^\n]*\b(?:cat|tee)\b[^\n|;&(<]*<<\s*(['\"])(\w+)\2[
 DOCUMENT = re.compile(r">\s*[\"']?[^\s\"'>]+\.(?:md|txt|json|csv)\b", re.I)
 
 
-def can_reach(command, folder):
-    """Whether a command run outside the project could touch it: by name, or through a wildcard, variable or search."""
-    command, folder = command.replace("\\", "/").lower(), re.escape(folder.lower())
-    shell = SAVED_TEXT.sub(r"\1", command)
-    if re.search(folder, shell) or re.search(rf"[/\"'=]{folder}|{folder}[/\"']", command):
-        return True
-    return bool(re.search(r"\b(?:cd|pushd|set-location|sl)\s+(?:-|[^\s;&|]*[*?$])", shell)
-                or re.search(r"[*?$]\S*/(?:stages\b|30_output|90_archive|21_research|22_lab|2_tests|approvals\.json|"
-                             r"\w+_report\.json|(?:workspace|mwp)\.py)", command)
-                or re.search(r"\b(?:find|xargs|get-childitem|gci)\b", shell))
+SEPARATORS = re.compile(r"&&|\|\||[;|\n]")
+# What a separator can't split: text saved or run through <<, quoted text and escaped characters.
+PIECES = re.compile(r"(?P<text><<-?[ \t]*(['\"]?)(?P<tag>\w+)\2[^\n]*\n(?:.*?\n)??[ \t]*(?P=tag)(?=\n|\Z))|"
+                    r"(?P<cut>&&|\|\||[;|\n])|\"(?:\\.|[^\"\\])*\"|'[^']*'|\\.|[^\\\"'<;&|\n]+|.", re.S)
+CODE = re.compile(r"\s-[ce]\s+(?:\"(?:\\.|[^\"\\])*\"|'[^']*')|\n.*", re.S)
+CD = re.compile(r"^[\s({]*(?P<maybe>(?:do|then|else)\s+)?(?:popd|(?:cd|chdir|pushd|set-location|sl)"
+                r"(?:\s+(?:/d|--|-(?:literal)?path))?(?:\s+(?P<quote>[\"']?)(?P<to>[^\"']+?)(?P=quote))?)[\s)}]*$", re.I)
+ASSIGNED = re.compile(r"(?:^|\s)\$?(\w+)\s*=\s*(\"[^\"$`]*\"|'[^'$`]*'|[^\s\"'$`()]*)(\S?)")
+SEARCHES = re.compile(r"\b(?:find|xargs|get-childitem|gci)\b", re.I)
+WORD = r"[^\s\"'`;|&()<>=,{}]*"
+
+
+def split_command(command):
+    parts = [""]
+    for piece in PIECES.finditer(command):
+        text = piece.group()
+        if piece.group("cut"):
+            parts.append("")
+        elif piece.group("text") and not INLINE.search(parts[-1] + text.split("\n", 1)[0]):
+            first, *rest = SEPARATORS.split(text)  # saved, not run here: look at it line by line
+            parts[-1] += first
+            parts += rest
+        else:
+            parts[-1] += text
+    return parts
+
+
+def native(path):
+    """A path as Python understands it: ~ expanded, and /c/x from Git Bash as c:/x."""
+    if os.name == "nt":
+        path = re.sub(r"^/([a-zA-Z])(?=/|$)", r"\1:/", path)
+    return os.path.expanduser(path)
+
+
+class Reach:
+    """Follows a command's folder changes to tell which project each path in it belongs to."""
+
+    def __init__(self, command, cwd, visited):
+        self.command, self.cwd, self.visited = command, Path(cwd), visited
+        self.places, self.seen = {self.cwd}, {self.cwd}  # several places when it isn't certain where it runs
+        self.subshell = bool(re.search(r"\(\s*(?:cd|pushd)\b", command))
+
+    def candidates(self):
+        """Projects a path that can't be resolved might be in: the current one, the visited ones and those one level down."""
+        try:
+            below = [Path(f.path) for f in os.scandir(self.cwd) if f.is_dir()]
+        except OSError:
+            below = []
+        found = [find_root(self.cwd), *self.visited, *(f for f in below if (f / "stages").is_dir() and find_root(f) == f)]
+        return list(dict.fromkeys(r for r in found if r))
+
+    def named(self):
+        command = self.command.lower()
+        shell = SAVED_TEXT.sub(r"\1", command)
+        return [r for r in self.candidates() for name in [re.escape(r.name.lower())]
+                if re.search(name, shell) or re.search(rf"[/\"'=]{name}|{name}[/\"']", command)]
+
+    def move(self, cd):
+        to = os.path.expandvars(native(cd.group("to") or "~")) if not cd.group().strip().lower().startswith("popd") else "-"
+        if to == "-" or re.search(r"[$*?`]", to):
+            self.places = self.places | self.seen | set(self.candidates())
+        else:
+            new = {place / native(to) for place in self.places}
+            certain = not self.subshell and not cd.group("maybe") and all(p.is_dir() for p in new)
+            self.places = new if certain else self.places | new
+        self.seen |= self.places
+
+    def resolve(self, word):
+        """(project, path inside it) for each project the word points into."""
+        paths = [place / native(word) for place in self.places]
+        return [(root, relative(root, path)) for path in paths for root in [find_root(path)] if root]
+
+    def projects(self, part, name):
+        """Projects whose `name` this part mentions."""
+        found, unsure, fragment = [], bool(SEARCHES.search(part)), False
+        for word in re.findall(WORD + re.escape(name) + WORD, part):
+            if re.search(r"[$*?]", word):
+                unsure = True
+            elif word.startswith(("/stages", "/" + name)):  # the start of the path is built elsewhere
+                fragment = True
+                found += [root for root in [find_root(self.cwd)] if root]
+            else:
+                hits = [root for root, _ in self.resolve(word)]
+                found += hits
+                fragment |= not hits and not Path(native(word)).is_absolute()
+        if unsure or fragment:
+            found += self.named() or (self.candidates() if unsure and not found else [])
+        return list(dict.fromkeys(found))
 
 
 def blocked_path(rel, opened):
@@ -1443,32 +1566,50 @@ def blocked_path(rel, opened):
     return None
 
 
-def blocked_command(command, opened, cwd_rel):
+PLACES = {"approvals.json": APPROVALS, "contract_report.json": CONTRACT_REPORT, "validation_report.json": VALIDATION_REPORT,
+          "publish_report.json": PUBLISH_REPORT, "30_output": OUTPUT + "/x", "90_archive": ARCHIVE + "/x",
+          "21_research": RESEARCH, "22_lab": LAB, "2_tests": TESTS}
+
+
+def blocked_command(command, cwd, visited):
     command = SAVED_TEXT.sub(lambda m: m.group(1) if DOCUMENT.search(m.group(1)) else m.group(0), command)
-    command = re.sub(r"\d?>\s*(?:/dev/null|\$null|&\d)", "", command.replace("\\", "/"))
-    names = {"approvals.json": APPROVALS, "contract_report.json": CONTRACT_REPORT,
-             "validation_report.json": VALIDATION_REPORT, "publish_report.json": PUBLISH_REPORT,
-             "30_output": OUTPUT + "/x", "90_archive": ARCHIVE + "/x"}
-    if not opened:
-        names.update({"21_research": RESEARCH, "22_lab": LAB, "2_tests": TESTS})
-    segments = [command] if INLINE.search(command) else re.split(r"&&|\|\||[;|\n]", command)
-    inside = blocked_path(cwd_rel + "/x", opened) if cwd_rel else None
-    for part in segments:
-        if COPIES.match(part):
-            words = part.split()
-            part, writes = words[-1], True
-        else:
-            writes = bool(WRITES.search(part)) or ">" in part
-            if writes and not WRITES.search(part) and not INLINE.search(part):
-                part = part[part.index(">"):]  # only a redirect writes, so what comes before it is read
-        if writes:
-            for name, rel in names.items():
-                if name in part:
-                    return blocked_path(rel, opened)
-            if re.search(r"(?:>|\btee|-i\S*|\brm|\bmv)\s[^|;]*\b(?:workspace|mwp)\.py\s*$", part):
-                return "the project's script is not edited by hand"
-            if inside:
-                return inside
+    command = re.sub(r"\d?>\s*(?:/dev/null|\$null|&\d)", "", re.sub(r"\\(?![\"'])", "/", command))
+    reach, values = Reach(command, cwd, visited), {}
+
+    def judge(root, rel):
+        return blocked_path(rel, bool(load_approvals(root)["gate_opened"]))
+
+    for part in split_command(command):
+        part = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: values.get(m.group(1) or m.group(2), m.group()), part)
+        for variable, value, rest in ASSIGNED.findall(part):
+            values.pop(variable, None)
+            if not rest:
+                values[variable] = value.strip("\"'")
+        cd = CD.match(part)
+        if cd:
+            reach.move(cd)
+            continue
+        if COPIES.match(part) and "\n" not in part:
+            part = part.split()[-1]
+        elif not WRITES.search(part):
+            if INLINE.search(part):
+                part = CODE.sub("", part)
+            if ">" not in part:
+                continue
+            part = part[part.index(">"):]  # only a redirect writes, so what comes before it is read
+        for name, rel in PLACES.items():
+            for root in reach.projects(part, name) if name in part else []:
+                reason = judge(root, rel)
+                if reason:
+                    return reason
+        script = re.search(rf"(?:>|\btee|-i\S*|\brm|\bmv)\s[^|;]*?({WORD}\b(?:workspace|mwp)\.py)[\"']?\s*$", part)
+        if script and any(rel in SCRIPTS for _, rel in reach.resolve(script.group(1))):
+            return "the project's script is not edited by hand"
+        for place in reach.places:
+            root = find_root(place)
+            reason = root and judge(root, relative(root, place) + "/x")
+            if reason:
+                return reason
     return None
 
 
@@ -1481,18 +1622,12 @@ def on_pre_tool(data, session):
     tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
     if tool in ("Bash", "PowerShell"):
         command = tool_input.get("command") or ""
-        here = find_root(data.get("cwd") or ".")
-        root = here or session.active()
+        root = find_root(data.get("cwd") or ".") or session.active()
         if re.search(r"\b(?:workspace|mwp)\.py\b[^|;&\n]*\s(?:approve|hook)\b", command):
             return deny("only the user approves. Run request, then ask them to reply approve")
-        if not root:
-            return {}
-        if LAUNCHES_CLAUDE.search(command.replace("\\", "/")) and re.search(r"\b(?:approu?v|aprob|aprueb|publi(?:sh|car|er)\b)", command, re.I):
+        if root and LAUNCHES_CLAUDE.search(command.replace("\\", "/")) and re.search(r"\b(?:approu?v|aprob|aprueb|publi(?:sh|car|er)\b)", command, re.I):
             return deny("an approval must come from the user's own message")
-        if not here and not can_reach(command, root.name):
-            return {}
-        reason = blocked_command(command, bool(load_approvals(root)["gate_opened"]),
-                                 relative(root, data.get("cwd") or root))
+        reason = blocked_command(command, data.get("cwd") or ".", session.projects())
         return deny(reason) if reason else {}
     if tool in ("CronCreate", "ScheduleWakeup"):
         return deny("an approval must come from the user's own message") \

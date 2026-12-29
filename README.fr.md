@@ -105,6 +105,8 @@ Warning: there is no LICENSE at the top of the output
 
 Quand vous répondez `publier`, un seul commit est envoyé, avec le tag `v1.0`. Si quelque chose a changé depuis l'aperçu, vous en voyez un nouveau et rien n'est publié. Approuver un document ou une version ne publie jamais rien.
 
+Si plusieurs projets attendent une réponse dans la même session, nommez le dossier : `approve mon-projet` ou `publier mon-projet`.
+
 Le script n'envoie que ce que `promote` a installé, et refuse si la destination est le dépôt de l'espace de travail lui-même. Le README et la licence du produit passent par le laboratoire et votre approbation, comme tout autre fichier.
 
 ### Niveaux de sécurité

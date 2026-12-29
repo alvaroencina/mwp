@@ -103,6 +103,8 @@ Warning: there is no LICENSE at the top of the output
 
 Cuando respondes `publicar`, se sube un solo commit con el tag `v1.0`. Si algo cambió desde la vista previa, verás una nueva en vez de publicar. Aprobar un documento o una versión nunca publica.
 
+Si en una misma sesión esperan respuesta varios proyectos, nombra la carpeta: `approve mi-proyecto` o `publicar mi-proyecto`.
+
 El script solo sube lo que `promote` instaló y se niega si el destino es el repositorio del propio workspace. El README y la licencia del producto pasan por el laboratorio y tu aprobación, como cualquier otro archivo.
 
 ### Niveles de seguridad

@@ -105,6 +105,8 @@ Warning: there is no LICENSE at the top of the output
 
 Once you reply `publish` (or `publicar`), a single commit tagged `v1.0` is uploaded. If anything changed since the preview, you get a new one instead. Approving a document or a version never publishes it.
 
+If several projects are waiting for a reply in the same session, name the folder: `approve my-project` or `publish my-project`.
+
 The script uploads only what `promote` installed, and refuses if the destination is the workspace's own repository. The product's README and license go through the lab and your approval, like any other file.
 
 ### Security levels

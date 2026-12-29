@@ -984,6 +984,18 @@ def test_guard_judges_each_path_by_its_project(two, env, last, command, blocked)
     assert bool(hook(env, "PreToolUse", tool_name="Bash", tool_input={"command": command})) is blocked
 
 
+@pytest.mark.parametrize("command, blocked", [
+    ("rm -rf workspaces/proj/stages/30_output", True),
+    ("rm -rf workspaces/*/stages/30_output", True),
+    ("for p in proj; do rm -rf workspaces/$p/stages/30_output; done", True),
+    ("cd workspaces/proj && echo x >> stages/10_context/session_log.md", False),
+])
+def test_guard_finds_projects_kept_in_a_workspaces_folder(opened, env, command, blocked):
+    (env / "workspaces").mkdir()
+    shutil.move(opened, env / "workspaces/proj")
+    assert (decision(env, "Bash", command=command) == "deny") is blocked
+
+
 def test_guard_understands_git_bash_and_absolute_paths(two, env):
     path = (two[0] / "stages/30_output").as_posix()
     paths = [path] + (["/" + path[0].lower() + path[2:]] if os.name == "nt" else [])

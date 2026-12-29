@@ -51,4 +51,4 @@ Optional: if the `uso-tokens` skill is available, use it with `--project .` when
 - Work only in this folder. Never make a second copy of the project (a git worktree or a clone) without asking the user: context written there does not reach this folder. Only one session at a time works on this project.
 - An open-ended search, such as for sources or images, gets about 10 minutes. Then stop, say what was not found, and ask the user whether to go on, use a stand-in or leave it out.
 - Use a new conversation for each feature or plan step. When one is done, write the log and next steps, then ask the user to start a fresh conversation: the folders carry the context, and a long conversation is re-read on every call.
-- If subagents build, start a new one for each task and give it only that task. One agent for a whole step grows the same way.
+- Opus plans and reviews, Sonnet builds. Opus researches and defines each chunk of work in a brief, a new Sonnet subagent builds only that chunk, and Opus checks the result against the brief before asking for approval.

@@ -12,6 +12,7 @@ Un skill [Claude Code](https://claude.com/claude-code) pour organiser vos projet
 - **Des documents à jour.** Les hooks rappellent au modèle de proposer une mise à jour quand votre demande, ou un fichier modifié, touche à la portée, à l'architecture ou à la sécurité.
 - **Le travail est privé ; le produit se partage.** L'espace de travail va dans un dépôt privé. `publish` n'envoie que les versions approuvées vers un autre dépôt, qui a son propre historique.
 - **Une sécurité adaptée au projet.** Six questions déterminent si le projet peut se passer de document de sécurité, s'il lui en faut un court, ou s'il lui faut un modèle de menaces et une politique.
+- **Opus planifie et relit, Sonnet construit.** Opus fait la recherche et définit chaque bloc de travail par écrit, un sous-agent Sonnet le construit, puis Opus vérifie le résultat avant de demander votre approbation. Le modèle le plus cher sert là où il est le plus utile.
 
 Il s'appuie sur la Méthodologie de contexte interprétable (Interpretable Context Methodology) de Jake Van Clief et David McDermott. Le classique système de fichiers et de dossiers. En gros, des fichiers et des dossiers qui guident le modèle et le tiennent à jour, avec quelques améliorations que j'y ai apportées à partir de mon travail avec le modèle. Voir les [crédits](#crédits).
 
@@ -76,11 +77,24 @@ Dans Claude Code :
 
 1. **Construisez l'idée.** Le modèle pose une question à la fois et remplit `stages/00_idea/`.
 2. **Approuvez-la.** Répondez `approuvé` ou `approve` quand un document est prêt. « Ça me va » ne compte pas. Les étapes de recherche, de laboratoire, de validation et de sortie s'ouvrent une fois que tous les documents de l'idée sont approuvés.
-3. **Faites la recherche, puis construisez.** Chaque fonctionnalité a son propre dossier dans le laboratoire.
+3. **Faites la recherche, puis construisez.** Chaque fonctionnalité a son propre dossier dans le laboratoire. Chaque bloc de travail part d'un plan écrit par Opus, et Sonnet le construit.
 4. **Validez et installez.** Le script vérifie les contrats, la politique, les données et les tests. Si tout passe, votre `approuvé` autorise cette version exacte. Son installation dans `30_output/` archive la précédente.
 5. **Publiez, si vous le souhaitez.** Voir la section suivante.
 
 Pour reprendre plus tard, ouvrez une session dans le projet. Le modèle reçoit un court résumé avec la phase, les questions ouvertes et la prochaine étape.
+
+### Où ranger vos projets
+
+Placez-les côte à côte dans un dossier commun, chacun avec son propre dépôt :
+
+| Sur votre ordinateur | Sur GitHub | Visibilité |
+|---|---|---|
+| `workspaces/mon-projet/` | `mon-projet-workspace` | Privé |
+| Son `stages/30_output/`, avec `publish` | `mon-projet` | Public, seulement si vous le voulez |
+
+Le dossier `workspaces/` n'est pas un dépôt. Des projets qui en partageraient un partageraient aussi les branches et les changements prêts à être validés, et le travail de l'un pourrait finir dans le commit de l'autre.
+
+Vous pouvez ouvrir la session dans le projet ou dans un dossier parent. Les hooks déterminent à quel projet appartient chaque chemin.
 
 ### Publier sans montrer l'espace de travail
 
@@ -147,7 +161,7 @@ La spécification complète se trouve dans [`SKILL.md`](SKILL.md) et les niveaux
 - `publish` a été testé avec des dépôts Git locaux, pas encore avec GitHub. Faites le premier essai avec un dépôt privé.
 - Avant de publier, le script cherche des secrets, mais seulement dans des formats de clé courants. Il ne peut pas non plus savoir si un dépôt est public ou privé.
 - Le registre des approbations protège contre les erreurs du modèle, pas contre une falsification délibérée.
-- Travaillez avec une seule session à la fois dans chaque projet. Claude Code peut donner à chaque session en arrière-plan sa propre copie (un worktree), et le nouveau contexte y resterait. Les nouveaux projets désactivent cela : deux sessions simultanées pourraient donc écraser leurs modifications.
+- Travaillez avec une seule session à la fois dans chaque projet. Claude Code peut donner à chaque session en arrière-plan sa propre copie (un worktree), et le nouveau contexte y resterait. Les nouveaux projets désactivent cela : deux sessions simultanées pourraient donc écraser leurs modifications. Claude Code lit ce réglage dans le dossier où vous ouvrez la session : pour travailler en arrière-plan, ouvrez-la dans le projet.
 - Les hooks reconnaissent les commandes du terminal d'après leur texte. Une commande inhabituelle peut leur échapper, et une commande inoffensive qui mentionne une commande bloquée peut être arrêtée.
 
 ## Mettre à jour ou désinstaller

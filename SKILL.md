@@ -6,7 +6,7 @@ license: MIT
 compatibility: Needs Python 3, and Git Bash on Windows. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
-  version: "2.5"
+  version: "2.6"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -62,7 +62,7 @@ Every project has all of these stages. What scales is the content: a small proje
 
 ## Creating a project
 
-1. **Name and place.** Get the name, and a one-line description if it's missing. Confirm the target folder. `init` refuses to overwrite existing files.
+1. **Name and place.** Get the name, and a one-line description if it's missing. Projects live side by side in one parent folder, such as `workspaces/<project>`. The parent is a plain folder, not a repository: branches and staged changes belong to a whole repository, so projects sharing one would mix. Confirm the target folder. `init` refuses to overwrite existing files.
 2. **Run `init`.** Save any brief, notes or messages the user supplies in `stages/10_context/raw_inputs/`, word for word, so contracts can quote them.
 3. **Build the idea with the user.** See below. This is the most important step.
 4. **Run `unlock`** once every document is approved. Complete `validation_rules.md` with the user, then request approval of the new stage contracts.
@@ -107,6 +107,16 @@ Outside Claude Code there is no hook, so the user runs `python workspace.py appr
 
 Any edit voids a document's approval. Say so when you propose one.
 
+## Who does what
+
+**Opus plans and reviews, Sonnet builds.** This applies to every chunk of work:
+
+1. **Opus defines it.** Research what it needs, settle the open decisions with the user, and write a brief: the goal, the files to read and change, the expected behavior, what is out of scope, and the checks that prove it is done. Save it in `stages/10_context/plans/`.
+2. **Sonnet builds it.** Start a new subagent with `model: "sonnet"` for each chunk, and give it only that brief. If the brief leaves something open, it stops and asks instead of deciding.
+3. **Opus reviews it.** Read the changes against the brief and run the checks yourself; the builder's report is not proof. Send corrections back to Sonnet. Only then request the user's approval.
+
+If the brief can't be made complete, the chunk is too big or needs more research: split it or go back to step 1. If the session itself runs on Sonnet, tell the user before planning or reviewing. In other tools, use the strongest model to plan and review and a cheaper one to build.
+
 ## Research, lab, validation, output
 
 - **Research:** save source material in `references/` and findings in `outputs/`. If a finding challenges the idea, propose a change to `00_idea/`.
@@ -125,6 +135,7 @@ JSON Schema support is limited to `type`, `properties`, `required`, `additionalP
 
 The workspace and the published product live in **two repositories**. The workspace holds research, drafts, old versions and the user's own words, so its repository is private. Another repository receives only released versions of `30_output/`, with its own history.
 
+- **Names:** the private repository is `<project>-workspace`, which leaves `<project>` free for the public one. The public one exists only if the user wants the product public.
 - **Workspace on GitHub:** create its repository as private. If an existing one is public, tell the user before pushing. Never make a workspace repository public to share the product: deleting folders doesn't remove them from the history.
 - **Destination:** the user chooses it and creates the empty repository, or asks you to. Add it to `workspace.json` and request approval: `"publish": {"repository": "https://github.com/user/product", "branch": "main"}`. The branch is optional.
 - **README and license:** they go through the lab and approval like any other file. Suggest both before the first publication. The README is for people who have never seen the workspace.
@@ -145,6 +156,7 @@ After `00_idea/` changes, lab work can continue, but validation and promotion wa
 
 - **Start:** follow "Resume here" in the project's `AGENTS.md`. State the direction and next step before you work.
 - **One step, one conversation:** when a feature or plan step is done, finish the log and next steps, then ask the user to start a fresh conversation. A long conversation is re-read on every call; the folders already hold what the next one needs. Subagents that build get one task each, not a whole step.
+- **Opus plans and reviews, Sonnet builds:** see "Who does what" below.
 - **One folder, one session:** never work in a second copy of the project (a git worktree or a clone) without asking the user, because context written there doesn't reach the main folder. `init` sets `worktree.bgIsolation` to `none` so background sessions stay in it. That also means two sessions at once can overwrite each other, so run one at a time.
 - **Open-ended searches:** stop after about 10 minutes, say what wasn't found, and ask the user how to continue.
 - **When a decision is made:** add a dated line to `context.md` that points to the document with the detail.

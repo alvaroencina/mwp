@@ -10,6 +10,7 @@ Un skill de [Claude Code](https://claude.com/claude-code) para organizar proyect
 - **Documentos al día.** Los hooks le recuerdan al modelo que proponga una actualización cuando lo que pides, o un archivo modificado, afecta el alcance, la arquitectura o la seguridad.
 - **El trabajo es privado; el producto se comparte.** El workspace va en un repositorio privado. `publish` lleva solo las versiones aprobadas a otro repositorio, con su propio historial.
 - **Seguridad a la medida del proyecto.** Seis preguntas deciden si no hace falta un documento de seguridad, si basta con uno breve o si se necesitan un modelo de amenazas y una política.
+- **Opus planifica y revisa, Sonnet construye.** Opus investiga y define cada bloque de trabajo por escrito, un subagente Sonnet lo construye y Opus comprueba el resultado antes de pedirte aprobación. Así el modelo más caro se usa donde más aporta.
 
 Se basa en la Metodología de Contexto Interpretable (Interpretable Context Methodology) de Jake Van Clief y David McDermott. El clásico sistema de archivos y carpetas. Básicamente, archivos y carpetas que guían al modelo y lo mantienen actualizado, junto con algunas mejoras que le he puesto basadas en mi trabajo con el modelo. Consulta los [créditos](#créditos).
 
@@ -74,11 +75,24 @@ En Claude Code:
 
 1. **Construye la idea.** El modelo hace una pregunta a la vez y completa `stages/00_idea/`.
 2. **Apruébala.** Responde `approve` o `aprobado` cuando un documento esté listo. «Se ve bien» no cuenta. Las etapas de investigación, laboratorio, validación y salida se abren cuando todos los documentos de la idea están aprobados.
-3. **Investiga y luego construye.** Cada funcionalidad tiene su propia carpeta en el laboratorio.
+3. **Investiga y luego construye.** Cada funcionalidad tiene su propia carpeta en el laboratorio. Cada bloque de trabajo parte de un plan escrito por Opus, y lo construye Sonnet.
 4. **Valida e instala.** El script comprueba los contratos, la política, los datos y las pruebas. Si todo pasa, tu `approve` autoriza esa versión exacta. Al instalarla en `30_output/`, la anterior queda archivada.
 5. **Publica, si quieres.** Ver la sección siguiente.
 
 Para retomar más adelante, abre una sesión en el proyecto. El modelo recibe un resumen breve con la fase, las preguntas abiertas y el próximo paso.
+
+### Dónde guardar los proyectos
+
+Ponlos uno al lado del otro en una carpeta común, cada uno con su propio repositorio:
+
+| En tu equipo | En GitHub | Visibilidad |
+|---|---|---|
+| `workspaces/mi-proyecto/` | `mi-proyecto-workspace` | Privado |
+| Su `stages/30_output/`, con `publish` | `mi-proyecto` | Público, solo si quieres |
+
+La carpeta `workspaces/` no es un repositorio. Si varios proyectos compartieran uno, también compartirían las ramas y los cambios preparados para el commit, y el trabajo de uno podría terminar en el commit de otro.
+
+Puedes abrir la sesión en el proyecto o en una carpeta superior. Los hooks reconocen a qué proyecto pertenece cada ruta.
 
 ### Publicar sin mostrar el workspace
 
@@ -145,7 +159,7 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 - `publish` se ha probado con repositorios Git locales, todavía no con GitHub. Haz la primera prueba con un repositorio privado.
 - Antes de publicar se buscan secretos, pero solo con formatos de clave comunes. El script tampoco puede saber si un repositorio es público o privado.
 - El registro de aprobaciones protege contra errores del modelo, no contra una falsificación deliberada.
-- Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios.
+- Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios. Claude Code lee ese ajuste de la carpeta donde abres la sesión: si trabajas en segundo plano, ábrela dentro del proyecto.
 - Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten, y uno inofensivo que mencione un comando bloqueado puede quedar detenido.
 
 ## Actualizar o desinstalar

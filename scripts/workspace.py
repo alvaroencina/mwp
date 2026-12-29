@@ -1509,11 +1509,15 @@ class Reach:
         self.subshell = bool(re.search(r"\(\s*(?:cd|pushd)\b", command))
 
     def candidates(self):
-        """Projects a path that can't be resolved might be in: the current one, the visited ones and those one level down."""
-        try:
-            below = [Path(f.path) for f in os.scandir(self.cwd) if f.is_dir()]
-        except OSError:
-            below = []
+        """Projects a path that can't be resolved might be in: the current one, the visited ones and those up to two levels down."""
+        def folders(parent):
+            try:
+                return [Path(f.path) for f in os.scandir(parent) if f.is_dir() and f.name not in SKIP]
+            except OSError:
+                return []
+
+        below = folders(self.cwd)
+        below += [inner for f in below if not (f / "stages").is_dir() for inner in folders(f)]
         found = [find_root(self.cwd), *self.visited, *(f for f in below if (f / "stages").is_dir() and find_root(f) == f)]
         return list(dict.fromkeys(r for r in found if r))
 

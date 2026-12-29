@@ -12,6 +12,7 @@ A [Claude Code](https://claude.com/claude-code) skill for project workspaces. Th
 - **Documents that stay current.** Hooks remind the model to propose an update when your request, or a changed file, affects the scope, architecture or security.
 - **The work is private; the product is shared.** The workspace goes in a private repository. `publish` takes only approved versions to another repository, with its own history.
 - **Security that fits the project.** Six questions decide whether it needs no security document, a short one, or a threat model and policy.
+- **Opus plans and reviews, Sonnet builds.** Opus researches and defines each chunk of work in writing, a Sonnet subagent builds it, and Opus checks the result before asking for your approval. The most expensive model is used where it helps most.
 
 It builds on the Interpretable Context Methodology by Jake Van Clief and David McDermott. The classic system of files and folders. Basically, files and folders that guide the model and keep it up to date, along with some improvements I've added based on my own work with the model. See [Credits](#credits).
 
@@ -76,11 +77,24 @@ In Claude Code:
 
 1. **Build the idea.** The model asks one question at a time and fills in `stages/00_idea/`.
 2. **Approve it.** Reply `approve` (or `aprobado`) when a document is ready. "Looks good" doesn't count. Research, lab, validation and output open once every idea document is approved.
-3. **Research, then build.** Each feature gets its own folder in the lab.
+3. **Research, then build.** Each feature gets its own folder in the lab. Each chunk of work starts from a plan written by Opus, and Sonnet builds it.
 4. **Validate and install.** The script checks the contracts, policy, data and tests. If they pass, your `approve` authorizes that exact version. Installing it in `30_output/` archives the previous one.
 5. **Publish, if you want to.** See the next section.
 
 To resume later, open a session in the project. The model gets a short brief with the phase, open questions and next step.
+
+### Where to keep your projects
+
+Keep them side by side in one folder, each with its own repository:
+
+| On your computer | On GitHub | Visibility |
+|---|---|---|
+| `workspaces/my-project/` | `my-project-workspace` | Private |
+| Its `stages/30_output/`, through `publish` | `my-project` | Public, only if you want |
+
+The `workspaces/` folder isn't a repository. Projects sharing one would also share its branches and staged changes, and work from one could end up in another's commit.
+
+You can open a session in the project or in a parent folder. The hooks work out which project each path belongs to.
 
 ### Publish without showing the workspace
 
@@ -147,7 +161,7 @@ Each project gets its own copy of `workspace.py`, so the checks don't depend on 
 - `publish` has been tested with local Git repositories, not yet with GitHub. Try it first with a private repository.
 - Before publishing, the script looks for secrets, but only in common key formats. It also can't tell whether a repository is public or private.
 - The approval log protects against model mistakes, not deliberate forgery.
-- Work with one session at a time in each project. Claude Code can give each background session its own copy (a worktree), and new context would be left there. New projects turn that off, so two sessions at once could overwrite each other's changes.
+- Work with one session at a time in each project. Claude Code can give each background session its own copy (a worktree), and new context would be left there. New projects turn that off, so two sessions at once could overwrite each other's changes. Claude Code reads that setting from the folder where you open the session, so open background sessions inside the project.
 - The hooks match shell commands by text. An unusual one can get past them, and a harmless one that mentions a blocked command can be stopped.
 
 ## Update or uninstall

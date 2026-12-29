@@ -49,6 +49,8 @@ Si la cita no está en ese archivo, palabra por palabra, la comprobación falla.
 
 Al pedir tu aprobación, `request` muestra la oración completa de cada cita, con su título y la introducción de su lista. Así se ve si el original decía "nunca" o si estaba bajo "fuera de alcance". Si el documento ya se había aprobado, muestra solo lo nuevo, lo modificado y lo eliminado; con `--full` muestra todo.
 
+Cada etapa tiene un contrato breve que dice qué leer, qué no cargar y cómo se verifica el resultado. Cada bloque de trabajo parte de un plan con los archivos exactos, lo que queda fuera y las pruebas que demuestran que está terminado.
+
 ## Requisitos
 
 - Python 3, solo con la biblioteca estándar. Probado con Python 3.14 en Windows 11; todavía no en macOS ni Linux.

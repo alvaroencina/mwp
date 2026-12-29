@@ -51,6 +51,8 @@ If the quote isn't in that file, word for word, the check fails. Statements mark
 
 When asking for your approval, `request` shows the full sentence around each quote, with its heading and list introduction. That way you can see if the original said "never", or was listed as out of scope. For a document approved before, it shows only what is new, changed or removed; `--full` shows everything.
 
+Each stage has a short contract that says what to read, what not to load and how the result is checked. Each chunk of work starts from a plan with the exact files, what is out of scope and the checks that prove it is done.
+
 ## Requirements
 
 - Python 3, standard library only. Tested with Python 3.14 on Windows 11, not yet on macOS or Linux.

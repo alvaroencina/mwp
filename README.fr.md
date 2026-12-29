@@ -51,6 +51,8 @@ Si la citation ne figure pas mot pour mot dans ce fichier, la vérification éch
 
 Au moment de demander votre approbation, `request` montre la phrase complète autour de chaque citation, avec son titre et l'introduction de sa liste. Vous voyez ainsi si l'original disait « jamais », ou s'il était classé hors de la portée. Pour un document déjà approuvé, il ne montre que ce qui est nouveau, modifié ou supprimé ; `--full` montre tout.
 
+Chaque étape a un court contrat qui indique quoi lire, quoi ne pas charger et comment vérifier le résultat. Chaque bloc de travail part d'un plan avec les fichiers exacts, ce qui est exclu et les vérifications qui prouvent qu'il est terminé.
+
 ## Prérequis
 
 - Python 3, avec la bibliothèque standard uniquement. Testé avec Python 3.14 sous Windows 11, pas encore sous macOS ni Linux.

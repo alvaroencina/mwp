@@ -90,7 +90,20 @@ The workspace holds research, drafts, old versions and your own notes. If you pu
 "publish": { "repository": "https://github.com/your-user/your-product", "branch": "main" }
 ```
 
-`publish v1.0` first shows the destination, the author and the list of files, and uploads nothing. Once you reply `publish` (or `publicar`), the same command uploads a single commit tagged `v1.0`. Approving a document or a version never publishes it.
+That file is a contract, so you approve the destination like any other decision. Then ask to "publish v1.0". First you see what would go out, and nothing is uploaded:
+
+```
+Version:     v1.0
+Destination: https://github.com/your-user/your-product (main)
+Author:      your-user <your-user@users.noreply.github.com>, visible in the commit
+3 added, 0 changed, 0 removed
+  added    README.md
+  added    index.html
+  added    src/app.js
+Warning: there is no LICENSE at the top of the output
+```
+
+Once you reply `publish` (or `publicar`), a single commit tagged `v1.0` is uploaded. If anything changed since the preview, you get a new one instead. Approving a document or a version never publishes it.
 
 The script uploads only what `promote` installed, and refuses if the destination is the workspace's own repository. The product's README and license go through the lab and your approval, like any other file.
 
@@ -129,6 +142,7 @@ Each project gets its own copy of `workspace.py`, so the checks don't depend on 
 
 - The script proves that a quote exists, not that it supports the statement. Your approval covers that.
 - Stage contracts are checked for format and approval, not for sources.
+- `publish` has been tested with local Git repositories, not yet with GitHub. Try it first with a private repository.
 - Before publishing, the script looks for secrets, but only in common key formats. It also can't tell whether a repository is public or private.
 - The approval log protects against model mistakes, not deliberate forgery.
 - Work with one session at a time in each project. Claude Code can give each background session its own copy (a worktree), and new context would be left there. New projects turn that off, so two sessions at once could overwrite each other's changes.
@@ -137,6 +151,7 @@ Each project gets its own copy of `workspace.py`, so the checks don't depend on 
 ## Update or uninstall
 
 - **Update:** run `git pull` in `~/.claude/skills/workspace`. Existing projects keep the copy of `workspace.py` they were created with. Then open a new session or run `/reload-plugins`.
+- **Use `publish` in an existing project:** replace its `workspace.py` with the one in `~/.claude/skills/workspace/scripts/`. If the project uses `mwp.py`, keep that name. Your approvals still hold, but you can only publish from the next version you install with `promote`.
 - **Uninstall:** delete `~/.claude/skills/workspace` and `~/.claude/mwp-state`. Your projects aren't affected.
 
 ## Tests
@@ -152,7 +167,7 @@ The core idea, using folder structure to give agents their context, with numbere
 
 > Jake Van Clief and David McDermott. *Interpretable Context Methodology: Folder Structure as Agentic Architecture*. 2026. [arXiv:2603.16021](https://arxiv.org/abs/2603.16021). Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-This skill is an independent adaptation for software projects. The source checks, recorded approvals, hooks and security levels are additions, and the authors haven't reviewed or endorsed it.
+This skill is an independent adaptation for software projects. The source checks, recorded approvals, hooks, security levels and publishing to a separate repository are additions, and the authors haven't reviewed or endorsed it.
 
 ## License
 

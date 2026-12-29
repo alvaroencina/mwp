@@ -88,7 +88,20 @@ El workspace guarda investigación, borradores, versiones antiguas y tus propias
 "publish": { "repository": "https://github.com/tu-usuario/tu-producto", "branch": "main" }
 ```
 
-`publish v1.0` muestra primero el destino, el autor y la lista de archivos, sin subir nada. Cuando respondes `publicar`, el mismo comando sube un solo commit con el tag `v1.0`. Aprobar un documento o una versión nunca publica.
+Ese archivo es un contrato, así que apruebas el destino como cualquier otra decisión. Después pide «publica la v1.0». Primero verás qué va a salir, sin que se suba nada:
+
+```
+Version:     v1.0
+Destination: https://github.com/tu-usuario/tu-producto (main)
+Author:      tu-usuario <tu-usuario@users.noreply.github.com>, visible in the commit
+3 added, 0 changed, 0 removed
+  added    README.md
+  added    index.html
+  added    src/app.js
+Warning: there is no LICENSE at the top of the output
+```
+
+Cuando respondes `publicar`, se sube un solo commit con el tag `v1.0`. Si algo cambió desde la vista previa, verás una nueva en vez de publicar. Aprobar un documento o una versión nunca publica.
 
 El script solo sube lo que `promote` instaló y se niega si el destino es el repositorio del propio workspace. El README y la licencia del producto pasan por el laboratorio y tu aprobación, como cualquier otro archivo.
 
@@ -127,6 +140,7 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 
 - El script demuestra que una cita existe, no que respalde la afirmación. De eso se encarga tu aprobación.
 - En los contratos de las etapas se comprueban el formato y la aprobación, no las fuentes.
+- `publish` se ha probado con repositorios Git locales, todavía no con GitHub. Haz la primera prueba con un repositorio privado.
 - Antes de publicar se buscan secretos, pero solo con formatos de clave comunes. El script tampoco puede saber si un repositorio es público o privado.
 - El registro de aprobaciones protege contra errores del modelo, no contra una falsificación deliberada.
 - Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios.
@@ -135,6 +149,7 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 ## Actualizar o desinstalar
 
 - **Actualizar:** ejecuta `git pull` en `~/.claude/skills/workspace`. Los proyectos existentes conservan la copia de `workspace.py` con la que se crearon. Después abre una sesión nueva o ejecuta `/reload-plugins`.
+- **Usar `publish` en un proyecto que ya existe:** reemplaza su `workspace.py` por el de `~/.claude/skills/workspace/scripts/`. Si el proyecto usa `mwp.py`, conserva ese nombre. Tus aprobaciones siguen valiendo, pero solo podrás publicar desde la próxima versión que instales con `promote`.
 - **Desinstalar:** borra `~/.claude/skills/workspace` y `~/.claude/mwp-state`. Tus proyectos no se ven afectados.
 
 ## Pruebas
@@ -150,7 +165,7 @@ La idea central, usar la estructura de carpetas para darles contexto a los agent
 
 > Jake Van Clief y David McDermott. *Interpretable Context Methodology: Folder Structure as Agentic Architecture*. 2026. [arXiv:2603.16021](https://arxiv.org/abs/2603.16021). Publicado con licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-Este skill es una adaptación independiente para proyectos de software. La comprobación de fuentes, el registro de aprobaciones, los hooks y los niveles de seguridad son agregados propios, y los autores no lo han revisado ni avalado.
+Este skill es una adaptación independiente para proyectos de software. La comprobación de fuentes, el registro de aprobaciones, los hooks, los niveles de seguridad y la publicación en un repositorio aparte son agregados propios, y los autores no lo han revisado ni avalado.
 
 ## Licencia
 

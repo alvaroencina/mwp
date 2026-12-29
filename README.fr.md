@@ -90,7 +90,20 @@ L'espace de travail contient la recherche, les brouillons, les anciennes version
 "publish": { "repository": "https://github.com/votre-compte/votre-produit", "branch": "main" }
 ```
 
-`publish v1.0` affiche d'abord la destination, l'auteur et la liste des fichiers, sans rien envoyer. Quand vous répondez `publier`, la même commande envoie un seul commit avec le tag `v1.0`. Approuver un document ou une version ne publie jamais rien.
+Ce fichier est un contrat : vous approuvez donc la destination comme toute autre décision. Demandez ensuite « publie la v1.0 ». Vous voyez d'abord ce qui va sortir, sans que rien ne soit envoyé :
+
+```
+Version:     v1.0
+Destination: https://github.com/votre-compte/votre-produit (main)
+Author:      votre-compte <votre-compte@users.noreply.github.com>, visible in the commit
+3 added, 0 changed, 0 removed
+  added    README.md
+  added    index.html
+  added    src/app.js
+Warning: there is no LICENSE at the top of the output
+```
+
+Quand vous répondez `publier`, un seul commit est envoyé, avec le tag `v1.0`. Si quelque chose a changé depuis l'aperçu, vous en voyez un nouveau et rien n'est publié. Approuver un document ou une version ne publie jamais rien.
 
 Le script n'envoie que ce que `promote` a installé, et refuse si la destination est le dépôt de l'espace de travail lui-même. Le README et la licence du produit passent par le laboratoire et votre approbation, comme tout autre fichier.
 
@@ -129,6 +142,7 @@ La spécification complète se trouve dans [`SKILL.md`](SKILL.md) et les niveaux
 
 - Le script prouve qu'une citation existe, pas qu'elle appuie l'énoncé. C'est le rôle de votre approbation.
 - Pour les contrats des étapes, le format et l'approbation sont vérifiés, mais pas les sources.
+- `publish` a été testé avec des dépôts Git locaux, pas encore avec GitHub. Faites le premier essai avec un dépôt privé.
 - Avant de publier, le script cherche des secrets, mais seulement dans des formats de clé courants. Il ne peut pas non plus savoir si un dépôt est public ou privé.
 - Le registre des approbations protège contre les erreurs du modèle, pas contre une falsification délibérée.
 - Travaillez avec une seule session à la fois dans chaque projet. Claude Code peut donner à chaque session en arrière-plan sa propre copie (un worktree), et le nouveau contexte y resterait. Les nouveaux projets désactivent cela : deux sessions simultanées pourraient donc écraser leurs modifications.
@@ -137,6 +151,7 @@ La spécification complète se trouve dans [`SKILL.md`](SKILL.md) et les niveaux
 ## Mettre à jour ou désinstaller
 
 - **Mettre à jour :** exécutez `git pull` dans `~/.claude/skills/workspace`. Les projets existants gardent la copie de `workspace.py` avec laquelle ils ont été créés. Ouvrez ensuite une nouvelle session ou exécutez `/reload-plugins`.
+- **Utiliser `publish` dans un projet existant :** remplacez son `workspace.py` par celui de `~/.claude/skills/workspace/scripts/`. Si le projet utilise `mwp.py`, gardez ce nom. Vos approbations restent valables, mais vous ne pourrez publier qu'à partir de la prochaine version installée avec `promote`.
 - **Désinstaller :** supprimez `~/.claude/skills/workspace` et `~/.claude/mwp-state`. Vos projets ne sont pas touchés.
 
 ## Tests
@@ -152,7 +167,7 @@ L'idée centrale, utiliser la structure des dossiers pour donner leur contexte a
 
 > Jake Van Clief et David McDermott. *Interpretable Context Methodology: Folder Structure as Agentic Architecture*. 2026. [arXiv:2603.16021](https://arxiv.org/abs/2603.16021). Publié sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-Ce skill est une adaptation indépendante pour les projets logiciels. La vérification des sources, l'enregistrement des approbations, les hooks et les niveaux de sécurité sont des ajouts, et les auteurs ne l'ont ni révisé ni approuvé.
+Ce skill est une adaptation indépendante pour les projets logiciels. La vérification des sources, l'enregistrement des approbations, les hooks, les niveaux de sécurité et la publication dans un dépôt séparé sont des ajouts, et les auteurs ne l'ont ni révisé ni approuvé.
 
 ## Licence
 

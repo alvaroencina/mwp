@@ -10,6 +10,7 @@ Un skill [Claude Code](https://claude.com/claude-code) pour organiser vos projet
 - **Des contrats avec leurs sources.** Chaque énoncé des documents de l'idée doit avoir une source : une citation exacte de vos documents, ou vous-même. Un script le vérifie ; aucun modèle ne participe au verdict.
 - **Des approbations qui viennent de vous.** Répondez `approuvé` ou `approve`, et un hook enregistre l'approbation à partir de votre propre message, liée à cette version exacte. Toute modification ultérieure l'annule.
 - **Des documents à jour.** Les hooks rappellent au modèle de proposer une mise à jour quand votre demande, ou un fichier modifié, touche à la portée, à l'architecture ou à la sécurité.
+- **Le travail est privé ; le produit se partage.** L'espace de travail va dans un dépôt privé. `publish` n'envoie que les versions approuvées vers un autre dépôt, qui a son propre historique.
 - **Une sécurité adaptée au projet.** Six questions déterminent si le projet peut se passer de document de sécurité, s'il lui en faut un court, ou s'il lui faut un modèle de menaces et une politique.
 
 Il s'appuie sur la Méthodologie de contexte interprétable (Interpretable Context Methodology) de Jake Van Clief et David McDermott. Le classique système de fichiers et de dossiers. En gros, des fichiers et des dossiers qui guident le modèle et le tiennent à jour, avec quelques améliorations que j'y ai apportées à partir de mon travail avec le modèle. Voir les [crédits](#crédits).
@@ -32,6 +33,7 @@ flowchart LR
     validation -->|échec| lab
     validation -->|tout passe,<br/>vous approuvez| output["30_output<br/>version approuvée"]
     output -->|version précédente| archive["90_archive<br/>archives"]
+    output -->|publish,<br/>vous confirmez| public["dépôt public<br/>le produit seul"]
 ```
 
 Chaque énoncé des documents de l'idée a un identifiant et une source :
@@ -49,6 +51,7 @@ Si la citation ne figure pas mot pour mot dans ce fichier, la vérification éch
 
 - Python 3, avec la bibliothèque standard uniquement. Testé avec Python 3.14 sous Windows 11, pas encore sous macOS ni Linux.
 - Sous Windows, Git Bash, fourni avec [Git for Windows](https://git-scm.com/downloads/win). Les hooks en ont besoin.
+- Git, uniquement pour `publish`.
 - Claude Code, pour le skill et ses hooks. Dans d'autres outils, les vérifications fonctionnent depuis le terminal, mais les hooks ne s'exécutent pas.
 
 ## Installation
@@ -74,9 +77,22 @@ Dans Claude Code :
 1. **Construisez l'idée.** Le modèle pose une question à la fois et remplit `stages/00_idea/`.
 2. **Approuvez-la.** Répondez `approuvé` ou `approve` quand un document est prêt. « Ça me va » ne compte pas. Les étapes de recherche, de laboratoire, de validation et de sortie s'ouvrent une fois que tous les documents de l'idée sont approuvés.
 3. **Faites la recherche, puis construisez.** Chaque fonctionnalité a son propre dossier dans le laboratoire.
-4. **Validez et publiez.** Le script vérifie les contrats, la politique, les données et les tests. Si tout passe, votre `approuvé` autorise cette version exacte. Sa publication archive la précédente.
+4. **Validez et installez.** Le script vérifie les contrats, la politique, les données et les tests. Si tout passe, votre `approuvé` autorise cette version exacte. Son installation dans `30_output/` archive la précédente.
+5. **Publiez, si vous le souhaitez.** Voir la section suivante.
 
 Pour reprendre plus tard, ouvrez une session dans le projet. Le modèle reçoit un court résumé avec la phase, les questions ouvertes et la prochaine étape.
+
+### Publier sans montrer l'espace de travail
+
+L'espace de travail contient la recherche, les brouillons, les anciennes versions et vos propres notes. Si vous le mettez sur GitHub, utilisez un dépôt privé. Pour partager le produit, créez un autre dépôt, vide, et indiquez-le dans `workspace.json` :
+
+```json
+"publish": { "repository": "https://github.com/votre-compte/votre-produit", "branch": "main" }
+```
+
+`publish v1.0` affiche d'abord la destination, l'auteur et la liste des fichiers, sans rien envoyer. Quand vous répondez `publier`, la même commande envoie un seul commit avec le tag `v1.0`. Approuver un document ou une version ne publie jamais rien.
+
+Le script n'envoie que ce que `promote` a installé, et refuse si la destination est le dépôt de l'espace de travail lui-même. Le README et la licence du produit passent par le laboratoire et votre approbation, comme tout autre fichier.
 
 ### Niveaux de sécurité
 
@@ -95,7 +111,7 @@ Vous choisissez le niveau avec le modèle pendant la construction de l'idée, et
 ├── .claude/settings.json     garde les sessions en arrière-plan dans ce dossier
 ├── AGENTS.md, CLAUDE.md      identité et comment reprendre
 ├── context.md                phase actuelle, décisions, prochaines étapes
-├── workspace.json            tests, niveau de sécurité, déclencheurs
+├── workspace.json            tests, niveau de sécurité, déclencheurs, destination de publication
 ├── workspace.py              le script de vérification
 └── stages/
     ├── 00_idea/              compréhension commune, approuvée en premier
@@ -113,6 +129,7 @@ La spécification complète se trouve dans [`SKILL.md`](SKILL.md) et les niveaux
 
 - Le script prouve qu'une citation existe, pas qu'elle appuie l'énoncé. C'est le rôle de votre approbation.
 - Pour les contrats des étapes, le format et l'approbation sont vérifiés, mais pas les sources.
+- Avant de publier, le script cherche des secrets, mais seulement dans des formats de clé courants. Il ne peut pas non plus savoir si un dépôt est public ou privé.
 - Le registre des approbations protège contre les erreurs du modèle, pas contre une falsification délibérée.
 - Travaillez avec une seule session à la fois dans chaque projet. Claude Code peut donner à chaque session en arrière-plan sa propre copie (un worktree), et le nouveau contexte y resterait. Les nouveaux projets désactivent cela : deux sessions simultanées pourraient donc écraser leurs modifications.
 - Les hooks reconnaissent les commandes du terminal d'après leur texte. Une commande inhabituelle peut leur échapper, et une commande inoffensive qui mentionne une commande bloquée peut être arrêtée.

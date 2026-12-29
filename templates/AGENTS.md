@@ -22,7 +22,7 @@ Optional: if the `uso-tokens` skill is available, use it with `--project .` when
 | Path | Holds |
 |---|---|
 | `context.md` | Current phase, dated decisions, next steps |
-| `workspace.json` | Test commands, security level, triggers |
+| `workspace.json` | Test commands, security level, triggers, publish destination |
 | `stages/00_idea/` | What we agreed to build |
 | `stages/10_context/` | Session log, to-dos, raw inputs from the user |
 | `stages/20_stages/` | Research, then lab, then validation |
@@ -44,6 +44,7 @@ Optional: if the `uso-tokens` skill is available, use it with `--project .` when
 - Never infer a requirement. Quote its source, or ask the user.
 - Never treat something as approved unless the user said so explicitly. Only `workspace.py` writes `approvals.json`.
 - Never edit `stages/30_output/` or the reports by hand. Use `workspace.py validate` and `workspace.py promote`.
+- This folder is private work. If it goes to a Git host, its repository is private. Share the product only with `workspace.py publish`, which sends `stages/30_output/` to a separate repository after the user replies `publicar`. Never push there by hand, and never publish unless the user asks.
 - Editing an approved document voids its approval. Say so, and request approval again.
 - End each work session with an entry in `stages/10_context/session_log.md`.
 - `context.md` holds only what is current. When a next step is done, remove it there; the session log keeps the history.

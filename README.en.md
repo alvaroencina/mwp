@@ -10,6 +10,7 @@ A [Claude Code](https://claude.com/claude-code) skill for project workspaces. Th
 - **Contracts with sources.** Every statement in the idea documents needs a source: an exact quote from your material, or you. A script checks this; no model takes part in the verdict.
 - **Approvals from you.** Reply `approve` and a hook records it from your own message, tied to that exact version. Any later edit voids it.
 - **Documents that stay current.** Hooks remind the model to propose an update when your request, or a changed file, affects the scope, architecture or security.
+- **The work is private; the product is shared.** The workspace goes in a private repository. `publish` takes only approved versions to another repository, with its own history.
 - **Security that fits the project.** Six questions decide whether it needs no security document, a short one, or a threat model and policy.
 
 It builds on the Interpretable Context Methodology by Jake Van Clief and David McDermott. The classic system of files and folders. Basically, files and folders that guide the model and keep it up to date, along with some improvements I've added based on my own work with the model. See [Credits](#credits).
@@ -32,6 +33,7 @@ flowchart LR
     validation -->|checks fail| lab
     validation -->|checks pass,<br/>you approve| output["30_output<br/>approved version"]
     output -->|previous version| archive["90_archive"]
+    output -->|publish,<br/>you confirm| public["public repository<br/>product only"]
 ```
 
 Every statement in the idea documents has an ID and a source:
@@ -49,6 +51,7 @@ If the quote isn't in that file, word for word, the check fails. Statements mark
 
 - Python 3, standard library only. Tested with Python 3.14 on Windows 11, not yet on macOS or Linux.
 - On Windows, Git Bash, which comes with [Git for Windows](https://git-scm.com/downloads/win). The hooks need it.
+- Git, only for `publish`.
 - Claude Code, for the skill and its hooks. In other tools the checks still work from the terminal, but the hooks don't run.
 
 ## Install
@@ -74,9 +77,22 @@ In Claude Code:
 1. **Build the idea.** The model asks one question at a time and fills in `stages/00_idea/`.
 2. **Approve it.** Reply `approve` (or `aprobado`) when a document is ready. "Looks good" doesn't count. Research, lab, validation and output open once every idea document is approved.
 3. **Research, then build.** Each feature gets its own folder in the lab.
-4. **Validate and release.** The script checks the contracts, policy, data and tests. If they pass, your `approve` authorizes that exact version. Releasing it archives the previous one.
+4. **Validate and install.** The script checks the contracts, policy, data and tests. If they pass, your `approve` authorizes that exact version. Installing it in `30_output/` archives the previous one.
+5. **Publish, if you want to.** See the next section.
 
 To resume later, open a session in the project. The model gets a short brief with the phase, open questions and next step.
+
+### Publish without showing the workspace
+
+The workspace holds research, drafts, old versions and your own notes. If you put it on GitHub, use a private repository. To share the product, create another, empty repository and name it in `workspace.json`:
+
+```json
+"publish": { "repository": "https://github.com/your-user/your-product", "branch": "main" }
+```
+
+`publish v1.0` first shows the destination, the author and the list of files, and uploads nothing. Once you reply `publish` (or `publicar`), the same command uploads a single commit tagged `v1.0`. Approving a document or a version never publishes it.
+
+The script uploads only what `promote` installed, and refuses if the destination is the workspace's own repository. The product's README and license go through the lab and your approval, like any other file.
 
 ### Security levels
 
@@ -95,7 +111,7 @@ You choose the level with the model while building the idea, and approve it like
 ├── .claude/settings.json     keeps background sessions in this folder
 ├── AGENTS.md, CLAUDE.md      identity and how to resume
 ├── context.md                current phase, decisions, next steps
-├── workspace.json            tests, security level, triggers
+├── workspace.json            tests, security level, triggers, publish destination
 ├── workspace.py              the checker
 └── stages/
     ├── 00_idea/              shared understanding, approved first
@@ -113,6 +129,7 @@ Each project gets its own copy of `workspace.py`, so the checks don't depend on 
 
 - The script proves that a quote exists, not that it supports the statement. Your approval covers that.
 - Stage contracts are checked for format and approval, not for sources.
+- Before publishing, the script looks for secrets, but only in common key formats. It also can't tell whether a repository is public or private.
 - The approval log protects against model mistakes, not deliberate forgery.
 - Work with one session at a time in each project. Claude Code can give each background session its own copy (a worktree), and new context would be left there. New projects turn that off, so two sessions at once could overwrite each other's changes.
 - The hooks match shell commands by text. An unusual one can get past them, and a harmless one that mentions a blocked command can be stopped.

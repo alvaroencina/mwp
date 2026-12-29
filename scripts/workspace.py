@@ -11,6 +11,7 @@ Usage: workspace.py [--project DIR] COMMAND
   unlock                   create the remaining stages once the idea is approved
   validate FEATURE         check contracts, policy, data and tests
   promote FEATURE          install the approved, tested version
+  publish VERSION          preview the output, then upload it to its own repository once the user confirms
   hook                     Claude Code hook entry point (JSON on stdin)
 """
 import fnmatch
@@ -41,6 +42,7 @@ ARCHIVE = "stages/90_archive"
 APPROVALS = CONTRACTS + "/approvals.json"
 CONTRACT_REPORT = CONTRACTS + "/contract_report.json"
 VALIDATION_REPORT = TESTS + "/validation_report.json"
+PUBLISH_REPORT = CONTRACTS + "/publish_report.json"
 PRD = IDEA + "/product_requirement.md"
 ARC = IDEA + "/system_architecture.md"
 
@@ -67,7 +69,7 @@ MODULES = {
     "security-elevated": {n: IDEA + "/security" for n in ("secure_design.md", "threat_model.md", "policy.json")},
 }
 CONFIG_KEYS = {"name", "security", "test_commands", "test_timeout_seconds", "data_contracts",
-               "required_files", "triggers"}
+               "required_files", "triggers", "publish"}
 DEFAULT_TRIGGERS = {
     "architecture": ["package.json", "requirements*.txt", "pyproject.toml", "go.mod", "cargo.toml", "dockerfile",
                      "docker-compose*", "*.tf", "*.sql", "**/migrations/**"],
@@ -276,7 +278,7 @@ def load_config(root):
 
 
 def load_approvals(root):
-    data = {"pending": {}, "approvals": [], "gate_opened": None}
+    data = {"pending": {}, "approvals": [], "gate_opened": None, "released": None, "published": []}
     path = root / APPROVALS
     if path.exists():
         try:
@@ -453,7 +455,17 @@ def config_errors(root):
     if not isinstance(triggers, dict) or set(triggers) - set(DEFAULT_TRIGGERS) \
             or not all(strings(v) for v in triggers.values()):
         errors.append("triggers may only define lists of patterns for architecture and security")
-    return errors
+    return errors + publish_errors(c["publish"] if "publish" in c else {"repository": "unused"})
+
+
+def publish_errors(target):
+    if not isinstance(target, dict) or set(target) - {"repository", "branch"} \
+            or not all(isinstance(v, str) and v.strip() and not v.startswith("-") for v in target.values()) \
+            or "repository" not in target:
+        return ["publish needs a repository address, and may name a branch"]
+    if re.match(r"https?://[^/]*@", target["repository"]):
+        return ["publish.repository must not contain a user name, password or token"]
+    return []
 
 
 def policy_errors(policy):
@@ -668,6 +680,10 @@ def approval_reply(prompt, pending, requested):
     return [one] if one else []
 
 
+# Publishing has its own reply, so approving a document never makes anything public.
+PUBLISH_REPLY = re.compile(r"(?:publish|publicar|publier)\s*[.!]*", re.I)
+
+
 # --- commands --------------------------------------------------------------------
 
 def say_project(root):
@@ -794,7 +810,11 @@ def cmd_approve(root, args):
     if not pending:
         print("Nothing is awaiting approval.")
     for rel in list(pending):
-        if input(f"Approve {rel}? [y/N] ").strip().lower() in ("y", "yes", "s", "si", "sí"):
+        question = f"Approve {rel}?"
+        if rel == PUBLISH_REPORT and (root / rel).is_file():
+            report = json.loads(read(root / rel))
+            question = f"Publish {report['version']} to {report['repository']}?"
+        if input(f"{question} [y/N] ").strip().lower() in ("y", "yes", "s", "si", "sí"):
             approved, _ = record(root, [rel], "yes (terminal)", "terminal")
             print("  approved" if approved else "  changed since it was requested; not approved")
     return 0
@@ -1005,11 +1025,140 @@ def cmd_promote(root, args):
         raise Problem(f"could not install the new version, so the previous one was restored: {e}")
     if not had_version:
         shutil.rmtree(archived, ignore_errors=True)
+    log = load_approvals(root)
+    log["released"] = {"feature": args.feature, "sha256": fingerprint(product_files(output)), "at": now()}
+    write_json(root / APPROVALS, log)
     say_project(root)
     print(f"Promoted {args.feature}: {len(files)} files in {OUTPUT}/")
     if had_version:
         print(f"Previous version: {archived.relative_to(root).as_posix()}/")
     return 0
+
+
+# --- publish ------------------------------------------------------------------------
+
+def fingerprint(files):
+    """One hash for a set of files, ignoring CRLF/LF differences like digest()."""
+    return hashlib.sha256(json.dumps({n: digest(p) for n, p in sorted(files.items())}).encode()).hexdigest()
+
+
+def run_git(folder, *args, env=None, check=True):
+    import subprocess
+    try:
+        # Keep every byte as it was tested, whatever the user's line ending settings are.
+        run = subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args], cwd=folder,
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             stdin=subprocess.DEVNULL, timeout=600,
+                             env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})})
+    except FileNotFoundError:
+        raise Problem("publish needs Git, and it was not found")
+    except subprocess.TimeoutExpired:
+        raise Problem(f"git {args[0]} timed out")
+    if check and run.returncode:
+        raise Problem(f"git {args[0]} failed: {(run.stderr or run.stdout).strip()[-1500:]}")
+    return run.stdout.strip() if run.returncode == 0 else ""
+
+
+def same_address(url):
+    """Reduce the https, ssh and short forms of a repository address to one."""
+    url = re.sub(r"^\w+://", "", url.strip().replace("\\", "/").lower())
+    url = re.sub(r"^[^/@]+@", "", url).rstrip("/")
+    return re.sub(r"^([^/:]{2,}):/*", r"\1/", url[:-4] if url.endswith(".git") else url)
+
+
+def author_env(root):
+    """The identity the workspace itself commits with, passed on so the preview and the commit always match."""
+    values = {key: run_git(root, "config", "user." + key.lower(), check=False) for key in ("NAME", "EMAIL")}
+    if not all(values.values()):
+        raise Problem("Git has no user.name and user.email; set them before publishing")
+    return {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in values.items()}
+
+
+def cmd_publish(root, args):
+    import tempfile
+    config, log, version = load_config(root), load_approvals(root), args.version
+    if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", version) or ".." in version or version.endswith((".", ".lock")):
+        raise Problem(f"not a usable version name: {version}")
+    if "publish" not in config:
+        raise Problem(f'no destination yet. Add "publish": {{"repository": "<address>"}} to {config_name(root)} '
+                      "and request approval")
+    destination = check_contracts(root)[config_name(root)]
+    if destination["errors"] or not destination["approved"]:
+        raise Problem(f"{config_name(root)} holds the destination, and it is not valid and approved")
+    repository, branch = config["publish"]["repository"], config["publish"].get("branch", "main")
+    own = run_git(root, "config", "--get-regexp", r"^remote\..*url$", check=False).splitlines()
+    if same_address(repository) in [same_address(line.split(" ", 1)[1]) for line in own if " " in line]:
+        raise Problem("the destination is the same repository that holds this workspace. Publish to a separate one")
+    files = product_files(root / OUTPUT)
+    if not files or not log["released"] or log["released"]["sha256"] != fingerprint(files):
+        raise Problem(f"{OUTPUT}/ is not a version installed by promote. Validate, approve and promote it first")
+    findings = policy_findings(root, files)
+    if findings:
+        raise Problem("the output can't be published:\n  " + "\n  ".join(findings))
+    author = author_env(root)
+
+    with tempfile.TemporaryDirectory(prefix="workspace-", ignore_cleanup_errors=True) as folder:
+        clone = Path(folder).resolve() / "public"
+        clone.mkdir()
+        try:
+            listed = run_git(clone, "ls-remote", "--heads", "--tags", "--", repository)
+        except Problem as e:
+            raise Problem(f"could not reach {repository}: {e}")
+        remote = {ref: sha for sha, ref in (line.split("\t") for line in listed.splitlines())}
+        if f"refs/tags/{version}" in remote:
+            raise Problem(f"{version} is already published in {repository}")
+        head = remote.get(f"refs/heads/{branch}")
+        run_git(clone, "init", "-q")
+        run_git(clone, "symbolic-ref", "HEAD", f"refs/heads/{branch}")
+        run_git(clone, "remote", "add", "origin", repository)
+        if head:
+            run_git(clone, "fetch", "-q", "--depth", "1", "--no-tags", "origin", f"refs/heads/{branch}")
+            run_git(clone, "update-ref", f"refs/heads/{branch}", "FETCH_HEAD")
+            head = run_git(clone, "rev-parse", "HEAD")
+        copy_files(files, clone)
+        run_git(clone, "add", "-A", "-f")  # -f: the output's own .gitignore must not hide a tested file
+        fields = run_git(clone, "diff", "--cached", "--name-status", "--no-renames", "-z").split("\0")
+        changes = dict(zip(fields[1::2], fields[0::2]))
+        if not changes:
+            raise Problem(f"no changes: {repository} already has this version of the output")
+        kinds = {kind: sorted(n for n, k in changes.items() if k in codes)
+                 for kind, codes in (("added", "A"), ("changed", "MT"), ("removed", "D"))}
+        report = {"version": version, "repository": repository, "branch": branch, "previous_commit": head,
+                  "author": f"{author['GIT_AUTHOR_NAME']} <{author['GIT_AUTHOR_EMAIL']}>",
+                  "tree": run_git(clone, "write-tree"), **kinds}
+
+        path = root / PUBLISH_REPORT
+        latest = {a["document"]: a["sha256"] for a in log["approvals"]}
+        if not path.is_file() or json.loads(read(path)) != report or latest.get(PUBLISH_REPORT) != digest(path):
+            write_json(path, report)
+            preview(report, files)
+            mark_pending(root, [PUBLISH_REPORT])
+            print("Nothing was uploaded. Show the user this preview and ask them to reply: publicar, publish or publier")
+            return 0
+        run_git(clone, "commit", "-q", "-m", f"{config['name']} {version}", env=author)
+        run_git(clone, "tag", "--no-sign", version)
+        run_git(clone, "push", "-q", "--atomic", "origin", f"HEAD:refs/heads/{branch}", f"refs/tags/{version}")
+        commit = run_git(clone, "rev-parse", "HEAD")
+    log = load_approvals(root)  # read again: the upload can take a while
+    log["published"].append({"version": version, "repository": repository, "branch": branch, "commit": commit,
+                             "sha256": fingerprint(files), "at": now()})
+    write_json(root / APPROVALS, log)
+    say_project(root)
+    print(f"Published {version}: {len(files)} files to {repository} ({branch})")
+    return 0
+
+
+def preview(report, files):
+    print(f"Version:     {report['version']}\nDestination: {report['repository']} ({report['branch']})\n"
+          f"Author:      {report['author']}, visible in the commit")
+    print(", ".join(f"{len(report[kind])} {kind}" for kind in ("added", "changed", "removed")))
+    for kind in ("added", "changed", "removed"):
+        for name in report[kind]:
+            print(f"  {kind:<8} {name}")
+    top = [name.lower() for name in files if "/" not in name]
+    for name in ("README", "LICENSE"):
+        if not any(n.startswith(name.lower()) for n in top):
+            print(f"Warning: there is no {name} at the top of the output")
 
 
 # --- resume brief -------------------------------------------------------------------
@@ -1047,7 +1196,8 @@ def brief(root):
         lines.append("Not approved: " + ", ".join(waiting))
     pending = [rel for rel, p in log["pending"].items() if (root / rel).is_file() and digest(root / rel) == p["sha256"]]
     if pending:
-        lines.append("Waiting for the user's reply: " + ", ".join(pending))
+        lines.append("Waiting for the user's reply: " + ", ".join(
+            rel + (" (reply publicar)" if rel == PUBLISH_REPORT else "") for rel in pending))
     for rel in result:
         if rel.endswith(".md") and (root / rel).is_file():
             for s in agreed(root / rel):
@@ -1055,6 +1205,11 @@ def brief(root):
                     lines.append(f"Open question [{s['id']}] {s['text']} ({s['status'] or 'no status'})")
     if opened:
         lines.append("Features in the lab: " + (", ".join(features(root)) or "none"))
+    if "publish" in config or log["published"]:
+        last = log["published"][-1] if log["published"] else None
+        text = f"{last['version']} on {last['at'][:10]}, {last['repository']}" if last else "nothing yet"
+        newer = last and last["sha256"] != fingerprint(product_files(root / OUTPUT))
+        lines.append(f"Published: {text}" + (". The output has a newer version, not published" if newer else ""))
     if (root / "context.md").is_file():
         context = read(root / "context.md")
         for title in ("Current phase", "Next steps"):
@@ -1136,12 +1291,17 @@ def on_prompt(data, session):
     pending = load_approvals(root)["pending"]
     requested = {e["value"] for e in session.of(root, "requested")}
     prompt = data.get("prompt") or ""
-    chosen = approval_reply(prompt, pending, requested)
+    publishing = PUBLISH_REPLY.fullmatch(prompt.strip())
+    if publishing:
+        chosen = [rel for rel in (PUBLISH_REPORT,) if rel in pending and rel in requested]
+    else:
+        chosen = approval_reply(prompt, [rel for rel in pending if rel != PUBLISH_REPORT], requested)
     if chosen:
         approved, changed = record(root, chosen, prompt.strip(), data.get("session_id"))
         if approved:
-            message = "Workspace approved: " + ", ".join(approved)
-            notes.append(f"The user approved these exact versions: {', '.join(approved)}.")
+            message = "Workspace: publication confirmed" if publishing else "Workspace approved: " + ", ".join(approved)
+            notes.append("The user confirmed the publication. Run the same publish command again to upload it."
+                         if publishing else f"The user approved these exact versions: {', '.join(approved)}.")
         if changed:
             message = (message + ". " if message else "Workspace ") + "not approved, changed since requested: " + ", ".join(changed)
             notes.append(f"NOT approved because they changed after the request: {', '.join(changed)}. Request them again.")
@@ -1149,6 +1309,9 @@ def on_prompt(data, session):
     elif chosen is not None and pending:
         notes.append("That reply matched no document requested in this session, so nothing was approved. "
                      "Ask the user which one they mean.")
+    if pending.pop(PUBLISH_REPORT, None):
+        notes.append("A publication preview is waiting. Only the user's reply `publicar`, `publish` or `publier` "
+                     "confirms it; `approve` does not.")
     if pending:
         notes.append(f"Awaiting approval: {', '.join(pending)}. Nothing is approved until the user replies "
                      "`approve`, `approve <document>` or `approve all`; don't interpret other wording as approval.")
@@ -1238,9 +1401,9 @@ def on_stop(data, session):
     return {"decision": "block", "reason": "Workspace reminder.\n- " + "\n- ".join(reasons)}
 
 
-PROTECTED = (APPROVALS, CONTRACT_REPORT, VALIDATION_REPORT, *SCRIPTS)
+PROTECTED = (APPROVALS, CONTRACT_REPORT, VALIDATION_REPORT, PUBLISH_REPORT, *SCRIPTS)
 GATED = (RESEARCH, LAB, TESTS, OUTPUT)
-WRITES = re.compile(r">|(?:^|[\s(;&|'\"])(?:rm|rmdir|del|mv|move|tee|touch|mkdir|truncate|dd|ln|install|ni|ri|rsync|"
+WRITES = re.compile(r"(?:^|[\s(;&|'\"])(?:rm|rmdir|del|mv|move|tee|touch|mkdir|truncate|dd|ln|install|ni|ri|rsync|"
                     r"sed\s+(?:-\S+\s+)*-i\S*|git\s+(?:checkout|restore|clean)|"
                     r"(?:set|add|clear|new|remove|move|rename)-(?:content|item)|out-file)(?=\s|$)|"
                     r"open\(|\bwrite|unlink|rmtree|\bdump\(", re.I)
@@ -1251,6 +1414,23 @@ INLINE = re.compile(r"\b(?:python[\d.]*|py|node|perl|ruby)(?:\.exe)?[\"']?\s+(?:
 # "claude" as the command being run, not a mention of it or a path such as ~/.claude/skills
 LAUNCHES_CLAUDE = re.compile(r"(?:^|[;&|(\n])\s*(?:&\s*)?(?:\w+=\S*\s+)*[\"']?(?:[^\s\"']*/)?claude(?:\.exe|\.cmd)?[\"']?(?=\s|$)",
                              re.I)
+
+# Text saved with cat and a quoted delimiter is data: the shell never runs it. A pipe on that line could.
+SAVED_TEXT = re.compile(r"^([^\n]*\b(?:cat|tee)\b[^\n|;&(<]*<<\s*(['\"])(\w+)\2[^\n|;&(<]*)\n(?:.*?\n)??\3[ \t]*(?=\n|\Z)",
+                        re.M | re.S)
+DOCUMENT = re.compile(r">\s*[\"']?[^\s\"'>]+\.(?:md|txt|json|csv)\b", re.I)
+
+
+def can_reach(command, folder):
+    """Whether a command run outside the project could touch it: by name, or through a wildcard, variable or search."""
+    command, folder = command.replace("\\", "/").lower(), re.escape(folder.lower())
+    shell = SAVED_TEXT.sub(r"\1", command)
+    if re.search(folder, shell) or re.search(rf"[/\"'=]{folder}|{folder}[/\"']", command):
+        return True
+    return bool(re.search(r"\b(?:cd|pushd|set-location|sl)\s+(?:-|[^\s;&|]*[*?$])", shell)
+                or re.search(r"[*?$]\S*/(?:stages\b|30_output|90_archive|21_research|22_lab|2_tests|approvals\.json|"
+                             r"\w+_report\.json|(?:workspace|mwp)\.py)", command)
+                or re.search(r"\b(?:find|xargs|get-childitem|gci)\b", shell))
 
 
 def blocked_path(rel, opened):
@@ -1264,9 +1444,11 @@ def blocked_path(rel, opened):
 
 
 def blocked_command(command, opened, cwd_rel):
+    command = SAVED_TEXT.sub(lambda m: m.group(1) if DOCUMENT.search(m.group(1)) else m.group(0), command)
     command = re.sub(r"\d?>\s*(?:/dev/null|\$null|&\d)", "", command.replace("\\", "/"))
     names = {"approvals.json": APPROVALS, "contract_report.json": CONTRACT_REPORT,
-             "validation_report.json": VALIDATION_REPORT, "30_output": OUTPUT + "/x", "90_archive": ARCHIVE + "/x"}
+             "validation_report.json": VALIDATION_REPORT, "publish_report.json": PUBLISH_REPORT,
+             "30_output": OUTPUT + "/x", "90_archive": ARCHIVE + "/x"}
     if not opened:
         names.update({"21_research": RESEARCH, "22_lab": LAB, "2_tests": TESTS})
     segments = [command] if INLINE.search(command) else re.split(r"&&|\|\||[;|\n]", command)
@@ -1276,7 +1458,9 @@ def blocked_command(command, opened, cwd_rel):
             words = part.split()
             part, writes = words[-1], True
         else:
-            writes = bool(WRITES.search(part))
+            writes = bool(WRITES.search(part)) or ">" in part
+            if writes and not WRITES.search(part) and not INLINE.search(part):
+                part = part[part.index(">"):]  # only a redirect writes, so what comes before it is read
         if writes:
             for name, rel in names.items():
                 if name in part:
@@ -1297,19 +1481,22 @@ def on_pre_tool(data, session):
     tool, tool_input = data.get("tool_name"), data.get("tool_input") or {}
     if tool in ("Bash", "PowerShell"):
         command = tool_input.get("command") or ""
-        root = find_root(data.get("cwd") or ".") or session.active()
+        here = find_root(data.get("cwd") or ".")
+        root = here or session.active()
         if re.search(r"\b(?:workspace|mwp)\.py\b[^|;&\n]*\s(?:approve|hook)\b", command):
             return deny("only the user approves. Run request, then ask them to reply approve")
         if not root:
             return {}
-        if LAUNCHES_CLAUDE.search(command.replace("\\", "/")) and re.search(r"\b(?:approu?v|aprob|aprueb)", command, re.I):
+        if LAUNCHES_CLAUDE.search(command.replace("\\", "/")) and re.search(r"\b(?:approu?v|aprob|aprueb|publi(?:sh|car|er)\b)", command, re.I):
             return deny("an approval must come from the user's own message")
+        if not here and not can_reach(command, root.name):
+            return {}
         reason = blocked_command(command, bool(load_approvals(root)["gate_opened"]),
                                  relative(root, data.get("cwd") or root))
         return deny(reason) if reason else {}
     if tool in ("CronCreate", "ScheduleWakeup"):
         return deny("an approval must come from the user's own message") \
-            if REPLY.fullmatch((tool_input.get("prompt") or "").strip()) else {}
+            if any(r.fullmatch((tool_input.get("prompt") or "").strip()) for r in (REPLY, PUBLISH_REPLY)) else {}
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
     root = find_root(Path(path).parent) if path else None
     if not root:
@@ -1351,6 +1538,7 @@ def main():
     sub.add_parser("request").add_argument("documents", nargs="+")
     for name in ("validate", "promote"):
         sub.add_parser(name).add_argument("feature")
+    sub.add_parser("publish").add_argument("version")
     for name in ("status", "contracts", "approve", "unlock", "hook"):
         sub.add_parser(name)
     args = parser.parse_args()
@@ -1364,7 +1552,7 @@ def main():
             raise Problem("no workspace project here; use --project DIR")
         return {"add": cmd_add, "status": cmd_status, "contracts": cmd_contracts, "request": cmd_request,
                 "approve": cmd_approve, "unlock": cmd_unlock, "validate": cmd_validate,
-                "promote": cmd_promote}[args.command](root, args)
+                "promote": cmd_promote, "publish": cmd_publish}[args.command](root, args)
     except Problem as e:
         print(f"Error: {e}")
         return 1

@@ -1,6 +1,6 @@
 {
   "name": "workspace",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Project workspaces with shared context, checked contracts and human approvals",
   "author": { "name": "alvaroencina" },
   "repository": "https://github.com/alvaroencina/workspace",

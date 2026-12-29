@@ -8,6 +8,7 @@ Un skill de [Claude Code](https://claude.com/claude-code) para organizar proyect
 - **Contratos con fuentes.** Cada afirmación de los documentos de la idea necesita una fuente: una cita exacta de tu material, o tú. Lo comprueba un script; ningún modelo participa en el veredicto.
 - **Aprobaciones tuyas.** Respondes `approve` o `aprobado`, y un hook lo registra a partir de tu propio mensaje, ligado a esa versión exacta. Cualquier cambio posterior la anula.
 - **Documentos al día.** Los hooks le recuerdan al modelo que proponga una actualización cuando lo que pides, o un archivo modificado, afecta el alcance, la arquitectura o la seguridad.
+- **El trabajo es privado; el producto se comparte.** El workspace va en un repositorio privado. `publish` lleva solo las versiones aprobadas a otro repositorio, con su propio historial.
 - **Seguridad a la medida del proyecto.** Seis preguntas deciden si no hace falta un documento de seguridad, si basta con uno breve o si se necesitan un modelo de amenazas y una política.
 
 Se basa en la Metodología de Contexto Interpretable (Interpretable Context Methodology) de Jake Van Clief y David McDermott. El clásico sistema de archivos y carpetas. Básicamente, archivos y carpetas que guían al modelo y lo mantienen actualizado, junto con algunas mejoras que le he puesto basadas en mi trabajo con el modelo. Consulta los [créditos](#créditos).
@@ -30,6 +31,7 @@ flowchart LR
     validation -->|algo falla| lab
     validation -->|todo pasa,<br/>tú apruebas| output["30_output<br/>versión aprobada"]
     output -->|versión anterior| archive["90_archive<br/>archivo"]
+    output -->|publish,<br/>tú confirmas| public["repositorio público<br/>solo el producto"]
 ```
 
 Cada afirmación de los documentos de la idea tiene un identificador y una fuente:
@@ -47,6 +49,7 @@ Si la cita no está en ese archivo, palabra por palabra, la comprobación falla.
 
 - Python 3, solo con la biblioteca estándar. Probado con Python 3.14 en Windows 11; todavía no en macOS ni Linux.
 - En Windows, Git Bash, que viene con [Git for Windows](https://git-scm.com/downloads/win). Los hooks lo necesitan.
+- Git, solo para `publish`.
 - Claude Code, para el skill y sus hooks. En otras herramientas, las comprobaciones funcionan desde la terminal, pero los hooks no se ejecutan.
 
 ## Instalación
@@ -72,9 +75,22 @@ En Claude Code:
 1. **Construye la idea.** El modelo hace una pregunta a la vez y completa `stages/00_idea/`.
 2. **Apruébala.** Responde `approve` o `aprobado` cuando un documento esté listo. «Se ve bien» no cuenta. Las etapas de investigación, laboratorio, validación y salida se abren cuando todos los documentos de la idea están aprobados.
 3. **Investiga y luego construye.** Cada funcionalidad tiene su propia carpeta en el laboratorio.
-4. **Valida y publica.** El script comprueba los contratos, la política, los datos y las pruebas. Si todo pasa, tu `approve` autoriza esa versión exacta. Al publicarla, la anterior queda archivada.
+4. **Valida e instala.** El script comprueba los contratos, la política, los datos y las pruebas. Si todo pasa, tu `approve` autoriza esa versión exacta. Al instalarla en `30_output/`, la anterior queda archivada.
+5. **Publica, si quieres.** Ver la sección siguiente.
 
 Para retomar más adelante, abre una sesión en el proyecto. El modelo recibe un resumen breve con la fase, las preguntas abiertas y el próximo paso.
+
+### Publicar sin mostrar el workspace
+
+El workspace guarda investigación, borradores, versiones antiguas y tus propias notas. Si lo subes a GitHub, usa un repositorio privado. Para compartir el producto, crea otro repositorio vacío e indícalo en `workspace.json`:
+
+```json
+"publish": { "repository": "https://github.com/tu-usuario/tu-producto", "branch": "main" }
+```
+
+`publish v1.0` muestra primero el destino, el autor y la lista de archivos, sin subir nada. Cuando respondes `publicar`, el mismo comando sube un solo commit con el tag `v1.0`. Aprobar un documento o una versión nunca publica.
+
+El script solo sube lo que `promote` instaló y se niega si el destino es el repositorio del propio workspace. El README y la licencia del producto pasan por el laboratorio y tu aprobación, como cualquier otro archivo.
 
 ### Niveles de seguridad
 
@@ -93,7 +109,7 @@ Eliges el nivel con el modelo mientras construyen la idea, y lo apruebas como cu
 ├── .claude/settings.json     mantiene las sesiones en segundo plano en esta carpeta
 ├── AGENTS.md, CLAUDE.md      identidad y cómo retomar
 ├── context.md                fase actual, decisiones, próximos pasos
-├── workspace.json            pruebas, nivel de seguridad, disparadores
+├── workspace.json            pruebas, nivel de seguridad, disparadores, destino de publicación
 ├── workspace.py              el script de comprobación
 └── stages/
     ├── 00_idea/              entendimiento común, se aprueba primero
@@ -111,6 +127,7 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 
 - El script demuestra que una cita existe, no que respalde la afirmación. De eso se encarga tu aprobación.
 - En los contratos de las etapas se comprueban el formato y la aprobación, no las fuentes.
+- Antes de publicar se buscan secretos, pero solo con formatos de clave comunes. El script tampoco puede saber si un repositorio es público o privado.
 - El registro de aprobaciones protege contra errores del modelo, no contra una falsificación deliberada.
 - Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios.
 - Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten, y uno inofensivo que mencione un comando bloqueado puede quedar detenido.

@@ -1,12 +1,12 @@
 ---
 name: workspace
-description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote or resume in a folder containing workspace.json or mwp.json.
+description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve, and publishes approved versions to a separate repository. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote, publish, share or resume in a folder containing workspace.json or mwp.json.
 argument-hint: "<project-name> [description]"
 license: MIT
 compatibility: Needs Python 3, and Git Bash on Windows. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
-  version: "2.3"
+  version: "2.4"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -31,6 +31,7 @@ The script is `scripts/workspace.py` in this skill, and each project gets its ow
 | `unlock` | Creates research, lab, validation and output once the idea is approved |
 | `validate <feature>` | Checks contracts, then policy, data and tests |
 | `promote <feature>` | Archives the current output and installs the tested version |
+| `publish <version>` | Previews the output, then uploads it to its own repository once the user confirms |
 | `approve` | Yes/no prompt for the user in their own terminal. Never run it yourself |
 
 Commands find the project from the current folder. Use `--project <dir>` before the command to run from elsewhere.
@@ -42,7 +43,7 @@ Commands find the project from the current folder. Use `--project <dir>` before 
 ├── .claude/settings.json     keeps background sessions in this folder
 ├── AGENTS.md, CLAUDE.md      identity and how to resume (CLAUDE.md imports AGENTS.md)
 ├── context.md                current phase, decisions, next steps
-├── workspace.json            tests, security level, triggers
+├── workspace.json            tests, security level, triggers, publish destination
 ├── workspace.py              the checker
 └── stages/
     ├── 00_idea/              shared understanding, approved first
@@ -120,6 +121,20 @@ If validation fails, fix the cause in the lab and validate again. Never weaken a
 
 JSON Schema support is limited to `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `minItems` and `maxItems`, plus `$schema`, `$id`, `title` and `description`. Any other keyword fails.
 
+## Publishing
+
+The workspace and the published product live in **two repositories**. The workspace holds research, drafts, old versions and the user's own words, so its repository is private. Another repository receives only released versions of `30_output/`, with its own history.
+
+- **Workspace on GitHub:** create its repository as private. If an existing one is public, tell the user before pushing. Never make a workspace repository public to share the product: deleting folders doesn't remove them from the history.
+- **Destination:** the user chooses it and creates the empty repository, or asks you to. Add it to `workspace.json` and request approval: `"publish": {"repository": "https://github.com/user/product", "branch": "main"}`. The branch is optional.
+- **README and license:** they go through the lab and approval like any other file. Suggest both before the first publication. The README is for people who have never seen the workspace.
+
+1. `publish v1.0` uploads nothing. It shows the destination, the author and every file added, changed or removed. Show all of that to the user.
+2. The user replies **`publicar`**, `publish` or `publier`. `approve` never publishes.
+3. Run the same command again. It uploads one commit and a tag. If anything changed since the preview, it shows a new preview instead.
+
+Publish only when the user asks: approving or promoting a version is not a request to publish it. Never push to the public repository by hand. A published version can be copied by others at once, so deleting it later doesn't make it private.
+
 ## Keeping the idea current
 
 The idea changes as the project does. When the user sets or changes scope, architecture, terms, standards or security, even in passing, name the document that should hold it and propose the edit. Hooks remind you, but don't wait for them. If a reminder doesn't apply, say why in one sentence.
@@ -137,4 +152,4 @@ After `00_idea/` changes, lab work can continue, but validation and promotion wa
 
 ## What the checks can't do
 
-Tell the user when it matters: the script proves a quote exists, not that it supports the statement. Stage contracts are checked for format and approval, not for sources. The approval log protects against model mistakes, not deliberate forgery. The hooks match shell commands by text, so they can miss an unusual one.
+Tell the user when it matters: the script proves a quote exists, not that it supports the statement. Stage contracts are checked for format and approval, not for sources. The secret search before publishing knows only common key formats, and the script can't see whether a repository is public. The approval log protects against model mistakes, not deliberate forgery. The hooks match shell commands by text, so they can miss an unusual one.

@@ -344,6 +344,49 @@ def test_shell_commands(opened, command, blocked):
     assert (decision(opened, "PowerShell", command=command) == "deny") is blocked
 
 
+@pytest.mark.parametrize("command, blocked", [
+    # reads whose result goes elsewhere, and notes that only mention a protected name
+    ("grep -n x stages/30_output/app.py > /tmp/found.txt", False),
+    (f"cat {APPROVALS} > /tmp/copy.json", False),
+    ("cat >> stages/10_context/session_log.md <<'EOF'\n- quitar algo del stages/30_output, v1 -> v2\nEOF", False),
+    # real writes in the same shapes
+    ("cat /tmp/a > stages/30_output/app.py", True),
+    ("grep x a.py 2>&1 > \"stages/30_output/app.py\"", True),
+    ("cat > stages/30_output/notes.md <<'EOF'\nhello\nEOF", True),
+    ("cat > a.md <<'EOF'\nhello\nEOF\nrm stages/30_output/app.py", True),
+    ("cat <<'EOF' | bash\nrm stages/30_output/app.py\nEOF", True),
+    ("cat > a.md <<EOF\n$(rm stages/30_output/app.py)\nEOF", True),
+    ("cat > fix.sh <<'EOF'\nrm stages/30_output/app.py\nEOF\nbash fix.sh", True),
+    ("rm stages/30_output/app.py > /tmp/log", True),
+])
+def test_guard_looks_at_what_is_written(opened, command, blocked):
+    assert (decision(opened, "Bash", command=command) == "deny") is blocked
+
+
+@pytest.mark.parametrize("command, blocked", [
+    # the project was visited earlier in the session, but these can't reach it
+    ("rm -rf stages/30_output", False),
+    ("cat > t.py <<'EOF'\nwrite(root, 'stages/30_output/app.py', 'x')\nEOF\npython t.py > log", False),
+    ("cat > m.py <<'EOF'\n# proj: falta algo del 30_output -> v2\nEOF\npython m.py", False),
+    # these can
+    ("rm -rf proj/stages/30_output", True),
+    ("cd proj && rm -rf stages/30_output", True),
+    ("cd PROJ; rm -rf stages/30_output", True),
+    ("P=proj; rm -rf $P/stages/30_output", True),
+    ("for p in proj other; do rm -rf $p/stages/30_output; done", True),
+    ("rm -rf */stages/30_output", True),
+    ("rm -rf $HOME/x/stages/30_output", True),
+    ("cd pr* && rm -rf stages/30_output", True),
+    ("find . -name 30_output -exec rm -rf {} +", True),
+    ("cat > t.py <<'EOF'\nroot = 'proj/stages'\nopen(root + '/30_output/a', 'w')\nEOF\npython t.py", True),
+    ("python - <<'P'\nopen('proj/stages/30_output/a', 'w')\nP", True),
+])
+def test_guard_outside_the_project(opened, env, command, blocked):
+    hook(env, "PostToolUse", tool_name="Read", tool_input={"file_path": str(opened / PRD)})
+    out = hook(env, "PreToolUse", tool_name="Bash", tool_input={"command": command})
+    assert bool(out) is blocked
+
+
 def test_scheduled_approval_is_blocked(opened):
     assert decision(opened, "CronCreate", prompt="approve", cron="* * * * *") == "deny"
     assert decision(opened, "CronCreate", prompt="check the build", cron="* * * * *") is None
@@ -630,3 +673,260 @@ def test_plugin_hooks_run_through_the_launcher(opened):
     assert '"deny"' in run("PreToolUse", tool_name="Edit", tool_input={"file_path": str(opened / "workspace.py")})
     assert run("PostToolUse", tool_name="Read", tool_input={"file_path": str(opened / PRD)}) == ""
     assert run("Stop") == ""
+
+
+# --- publish ------------------------------------------------------------------------
+
+PUBLISH_REPORT = "stages/20_stages/23_validation/1_contracts/publish_report.json"
+
+
+def git(folder, *args):
+    p = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8")
+    assert p.returncode == 0, p.stderr
+    return p.stdout.strip()
+
+
+@pytest.fixture(scope="session")
+def released_once(built):
+    """An opened project whose output holds one released version."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("MWP_STATE_DIR", str(built / "state"))
+        root = Path(shutil.copytree(built / "opened", built / "released"))
+        release(root, "f", {"app.py": "x = 1\n", "README.md": "# Demo\n", ".gitignore": "*.dat\n",
+                            "data/a.dat": "kept although ignored\n", "_notes/n.md": "private"})
+    return root
+
+
+@pytest.fixture
+def public(env, monkeypatch):
+    """An empty repository standing in for the public one, and a Git identity of its own."""
+    write(env, "gitconfig", "[user]\n\tname = Ana\n\temail = ana@example.com\n[init]\n\tdefaultBranch = main\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(env / "gitconfig"))
+    subprocess.run(["git", "init", "-q", "--bare", str(env / "public.git")], check=True)
+    return env / "public.git"
+
+
+def aim(root, repository):
+    config(root, publish={"repository": Path(repository).as_posix()})
+    p = request(root, "workspace.json")
+    assert p.returncode == 0, p.stdout + p.stderr
+    say(root, "approve")
+
+
+@pytest.fixture
+def released(env, released_once, public):
+    root = Path(shutil.copytree(released_once, env / "proj"))
+    aim(root, public)
+    return root
+
+
+def publish(root, version="v1.0", session="s1"):
+    p = cli(root, "publish", version)
+    hook(root, "PostToolUse", session=session, tool_name="Bash", tool_input={"command": "x"},
+         tool_response={"stdout": p.stdout})
+    return p
+
+
+def release(root, name, files):
+    for rel, text in files.items():
+        write(root, LAB + f"{name}/{rel}", text)
+    p = validated(root, name)
+    assert p.returncode == 0, p.stdout + p.stderr
+    say(root, "approve")
+    p = cli(root, "promote", name)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def refs(repo):
+    return git(repo, "for-each-ref", "--format=%(refname)").split()
+
+
+def test_publish_previews_then_uploads_only_the_output(released, public):
+    p = publish(released)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "public.git" in p.stdout and "ana@example.com" in p.stdout and "app.py" in p.stdout
+    assert "LICENSE" in p.stdout  # warns that it is missing
+    assert refs(public) == []
+    assert "publi" in say(released, "publicar")["systemMessage"].lower()
+    p = publish(released)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert git(public, "ls-tree", "-r", "--name-only", "main").split() == [
+        ".gitignore", "README.md", "app.py", "data/a.dat"]
+    assert git(public, "log", "--format=%s|%ae|%ce", "main") == "Demo v1.0|ana@example.com|ana@example.com"
+    assert git(public, "rev-parse", "v1.0") == git(public, "rev-parse", "main")
+
+
+def test_each_version_is_one_commit(released, public):
+    publish(released), say(released, "publish"), publish(released)
+    release(released, "g", {"app.py": "x = 1  # v2\n"})
+    release(released, "h", {"new.py": "z = 3\n", ".workspace-delete": "data/a.dat\n"})
+    p = publish(released, "v2.0")
+    assert "1 added, 1 changed, 1 removed" in p.stdout
+    say(released, "publier")
+    assert publish(released, "v2.0").returncode == 0
+    assert git(public, "log", "--format=%s", "main").split("\n") == ["Demo v2.0", "Demo v1.0"]
+    assert "data/a.dat" not in git(public, "ls-tree", "-r", "--name-only", "main")
+
+
+@pytest.mark.parametrize("text", ["approve", "approve all", "approve publish_report", "publicar mañana",
+                                  "no publicar"])
+def test_only_the_publish_reply_publishes(released, public, text):
+    assert publish(released).returncode == 0
+    say(released, text)
+    assert publish(released).returncode == 0
+    assert refs(public) == []
+
+
+def test_publish_reply_ignores_previews_from_other_sessions(released, public):
+    assert publish(released, session="other").returncode == 0
+    say(released, "publicar")
+    assert cli(released, "publish", "v1.0").returncode == 0
+    assert refs(public) == []
+
+
+def test_publish_reply_approves_no_contract(released):
+    config(released, test_timeout_seconds=30)
+    assert request(released, "workspace.json").returncode == 0
+    say(released, "publicar")
+    assert "workspace.json" in approvals(released)["pending"]
+
+
+def test_public_repository_changed_after_the_reply(released, public, env):
+    publish(released), say(released, "publicar")
+    git(env, "clone", "-q", str(public), "other")
+    write(env, "other/LICENSE", "MIT\n")
+    git(env / "other", "add", "-A")
+    git(env / "other", "commit", "-qm", "Add license")
+    git(env / "other", "push", "-q", "origin", "HEAD:main")
+    p = publish(released)
+    assert "removed  LICENSE" in p.stdout and "Published" not in p.stdout  # a new preview shows the removal
+    assert refs(public) == ["refs/heads/main"]
+    say(released, "publicar")
+    assert "Published" in publish(released).stdout
+
+
+def test_output_changed_since_release_is_not_published(released, public):
+    write(released, "stages/30_output/app.py", "x = 1  # by hand\n")
+    p = publish(released)
+    assert p.returncode == 1 and "promote" in p.stdout and refs(public) == []
+
+
+def test_line_endings_do_not_void_a_release(released):
+    path = released / "stages/30_output/app.py"
+    path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert publish(released).returncode == 0
+
+
+def test_nothing_released_yet(opened, public):
+    aim(opened, public)
+    p = publish(opened)
+    assert p.returncode == 1 and "promote" in p.stdout
+
+
+def test_publish_needs_an_approved_destination(released, env):
+    config(released, publish={"repository": (env / "elsewhere.git").as_posix()})
+    p = publish(released)
+    assert p.returncode == 1 and "workspace.json" in p.stdout
+
+
+def test_publish_needs_a_destination(opened):
+    p = publish(opened)
+    assert p.returncode == 1 and "repository" in p.stdout
+
+
+@pytest.mark.parametrize("remote", ["https://github.com/Ana/Game.git", "git@github.com:ana/game",
+                                    "ssh://git@github.com/ana/game.git"])
+def test_never_publishes_into_the_workspace_repository(released, remote):
+    git(released, "init", "-q")
+    git(released, "remote", "add", "origin", remote)
+    config(released, publish={"repository": "https://github.com/ana/game"})
+    assert request(released, "workspace.json").returncode == 0
+    say(released, "approve")
+    p = publish(released)
+    assert p.returncode == 1 and "same repository" in p.stdout
+
+
+@pytest.mark.parametrize("value", ["https://github.com/a/b", {}, {"repository": ""}, {"repository": "--upload-pack=x"},
+                                   {"repository": "https://ana:token@github.com/a/b"},
+                                   {"repository": "https://ghp_token@github.com/a/b"},
+                                   {"repository": "x", "branch": "-f"}, {"repository": "x", "force": True}])
+def test_bad_publish_settings(project, value):
+    config(project, publish=value)
+    p = request(project, "workspace.json")
+    assert p.returncode == 1 and "publish" in p.stdout and "unknown setting" not in p.stdout
+
+
+@pytest.mark.parametrize("url", ["https://github.com/a/b.git", "git@github.com:a/b.git", "ssh://git@github.com/a/b"])
+def test_good_publish_settings(project, url):
+    config(project, publish={"repository": url, "branch": "main"})
+    p = request(project, "workspace.json")
+    assert p.returncode == 0, p.stdout
+
+
+def test_a_version_is_published_once(released, public):
+    publish(released), say(released, "publicar"), publish(released)
+    p = publish(released)
+    assert p.returncode == 1 and "v1.0" in p.stdout
+    p = publish(released, "v1.1")
+    assert p.returncode == 1 and "no changes" in p.stdout
+
+
+@pytest.mark.parametrize("version", ["-f", "a..b", "a b", "x/y", "v1.lock"])
+def test_bad_version_names(released, version):
+    p = cli(released, "publish", "--", version)
+    assert p.returncode == 1 and "version" in p.stdout
+
+
+def test_unreachable_repository(released, env):
+    aim(released, env / "missing.git")
+    p = publish(released)
+    assert p.returncode == 1 and "Error:" in p.stdout and "missing.git" in p.stdout
+
+
+def test_secret_rule_added_after_release_blocks_publishing(released, public):
+    write(released, IDEA + "security/policy.json", json.dumps({"forbidden_files": ["*.dat"]}))
+    p = publish(released)
+    assert p.returncode == 1 and "a.dat" in p.stdout and refs(public) == []
+
+
+def test_an_approval_given_during_the_upload_is_kept(released, public, monkeypatch):
+    publish(released), say(released, "publicar")
+    real = workspace.run_git
+
+    def approve_while_pushing(folder, *args, **kw):
+        if args[0] == "push":
+            log = workspace.load_approvals(released)
+            log["approvals"].append({"document": "during.md", "sha256": "x"})
+            workspace.write_json(released / APPROVALS, log)
+        return real(folder, *args, **kw)
+
+    monkeypatch.setattr(workspace, "run_git", approve_while_pushing)
+    workspace.cmd_publish(released, type("Args", (), {"version": "v1.0"}))
+    log = approvals(released)
+    assert log["approvals"][-1]["document"] == "during.md" and log["published"][-1]["version"] == "v1.0"
+
+
+def test_publish_report_is_protected(released):
+    out = hook(released, "PreToolUse", tool_name="Edit", tool_input={"file_path": str(released / PUBLISH_REPORT)})
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+    out = hook(released, "PreToolUse", tool_name="Bash", tool_input={"command": f"echo x > {PUBLISH_REPORT}"})
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("tool, tool_input", [("CronCreate", {"prompt": "publicar"}),
+                                              ("ScheduleWakeup", {"prompt": "publish"}),
+                                              ("Bash", {"command": "claude -p 'publicar' --resume abc"})])
+def test_the_publish_reply_comes_from_the_user(opened, tool, tool_input):
+    out = hook(opened, "PreToolUse", tool_name=tool, tool_input=tool_input)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_status_reports_what_is_published(released):
+    assert "Published: nothing yet" in cli(released, "status").stdout
+    publish(released)
+    assert "publish_report.json (reply publicar)" in cli(released, "status").stdout
+    say(released, "publicar"), publish(released)
+    out = cli(released, "status").stdout
+    assert "Published: v1.0" in out and "not published" not in out
+    release(released, "g", {"app.py": "x = 1  # v2\n"})
+    assert "not published" in cli(released, "status").stdout

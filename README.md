@@ -11,6 +11,7 @@ Un skill de [Claude Code](https://claude.com/claude-code) para organizar proyect
 - **El trabajo es privado; el producto se comparte.** El workspace va en un repositorio privado. `publish` lleva solo las versiones aprobadas a otro repositorio, con su propio historial.
 - **Seguridad a la medida del proyecto.** Seis preguntas deciden si no hace falta un documento de seguridad, si basta con uno breve o si se necesitan un modelo de amenazas y una política.
 - **Opus planifica y revisa, Sonnet construye.** Opus investiga y define cada bloque de trabajo por escrito, un subagente Sonnet lo construye y Opus comprueba el resultado antes de pedirte aprobación. Así el modelo más caro se usa donde más aporta.
+- **Guardar todo, cargar poco.** No se borra nada del historial, pero cada sesión lee solo lo vigente y lo pendiente. Va más atrás cuando tú o la tarea lo necesitan. `status` estima cuántos tokens cuesta retomar.
 
 Se basa en la Metodología de Contexto Interpretable (Interpretable Context Methodology) de Jake Van Clief y David McDermott. El clásico sistema de archivos y carpetas. Básicamente, archivos y carpetas que guían al modelo y lo mantienen actualizado, junto con algunas mejoras que le he puesto basadas en mi trabajo con el modelo. Consulta los [créditos](#créditos).
 
@@ -46,6 +47,8 @@ Cada afirmación de los documentos de la idea tiene un identificador y una fuent
 
 Si la cita no está en ese archivo, palabra por palabra, la comprobación falla. Las afirmaciones marcadas con `source: user` se muestran aparte antes de que apruebes, para que confirmes que de verdad las dijiste. Un requisito inferido no tiene fuente, así que el modelo tiene que encontrar una o preguntarte.
 
+Al pedir tu aprobación, `request` muestra la oración completa de cada cita, con su título y la introducción de su lista. Así se ve si el original decía "nunca" o si estaba bajo "fuera de alcance". Si el documento ya se había aprobado, muestra solo lo nuevo, lo modificado y lo eliminado; con `--full` muestra todo.
+
 ## Requisitos
 
 - Python 3, solo con la biblioteca estándar. Probado con Python 3.14 en Windows 11; todavía no en macOS ni Linux.
@@ -80,6 +83,8 @@ En Claude Code:
 5. **Publica, si quieres.** Ver la sección siguiente.
 
 Para retomar más adelante, abre una sesión en el proyecto. El modelo recibe un resumen breve con la fase, las preguntas abiertas y el próximo paso.
+
+Los documentos de la idea crecen, y buena parte son fuentes. Por eso el modelo retoma con `workspace.py idea`, que los muestra sin ellas, y abre el documento completo solo para editarlo o comprobar algo. Todas las decisiones quedan con su fecha en `decisions.md`, que no se lee al empezar.
 
 ### Dónde guardar los proyectos
 
@@ -137,12 +142,12 @@ Eliges el nivel con el modelo mientras construyen la idea, y lo apruebas como cu
 <proyecto>/
 ├── .claude/settings.json     mantiene las sesiones en segundo plano en esta carpeta
 ├── AGENTS.md, CLAUDE.md      identidad y cómo retomar
-├── context.md                fase actual, decisiones, próximos pasos
+├── context.md                fase actual, decisiones vigentes, próximos pasos
 ├── workspace.json            pruebas, nivel de seguridad, disparadores, destino de publicación
 ├── workspace.py              el script de comprobación
 └── stages/
     ├── 00_idea/              entendimiento común, se aprueba primero
-    ├── 10_context/           registro de sesiones, pendientes, material original
+    ├── 10_context/           registro de sesiones, decisiones, planes, pendientes, material original
     ├── 20_build/             investigación, laboratorio, validación
     ├── 30_output/            última versión aprobada que funciona
     └── 90_archive/           versiones aprobadas anteriores
@@ -154,7 +159,8 @@ La especificación completa está en [`SKILL.md`](SKILL.md) y los niveles de seg
 
 ## Límites
 
-- El script demuestra que una cita existe, no que respalde la afirmación. De eso se encarga tu aprobación.
+- El script demuestra que una cita existe, no que respalde la afirmación. De eso se encarga tu aprobación. El sentido también puede depender de un texto más lejano que el que muestra `request`.
+- El tamaño que muestra `status` es una estimación. Avisa por encima de 8000 tokens, pero no bloquea nada.
 - En los contratos de las etapas se comprueban el formato y la aprobación, no las fuentes.
 - `publish` se ha probado con repositorios Git locales, todavía no con GitHub. Haz la primera prueba con un repositorio privado.
 - Antes de publicar se buscan secretos, pero solo con formatos de clave comunes. El script tampoco puede saber si un repositorio es público o privado.

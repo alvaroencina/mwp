@@ -5,6 +5,7 @@ Usage: workspace.py [--project DIR] COMMAND
   init DIR [--name NAME]   create a project (skill copy only)
   add MODULE               add an optional document (skill copy only)
   status                   print the resume brief
+  idea [DOC...]            print the shared understanding without its sources
   contracts                check every contract
   request DOC... | all     check documents and mark them as awaiting approval
   approve                  yes/no prompt for the user, in a terminal
@@ -14,6 +15,7 @@ Usage: workspace.py [--project DIR] COMMAND
   publish VERSION          preview the output, then upload it to its own repository once the user confirms
   hook                     Claude Code hook entry point (JSON on stdin)
 """
+import bisect
 import fnmatch
 import hashlib
 import json
@@ -85,6 +87,8 @@ SKIP = {"node_modules", ".venv", "venv", "__pycache__", ".git", ".pytest_cache",
 MIN_QUOTE = 12
 FIRST_LOG_REMINDER = 3  # unlogged edits before the first reminder, so tiny fixes stay quiet
 LOG_REMINDER_EDITS = 15  # after the first reminder, wait for this many more edits
+RESUME_LIMIT = 8000  # suggested ceiling, in tokens, for what "Resume here" reads
+CHARS_PER_TOKEN = 3.5  # a rough estimate; Spanish and French use more tokens than English
 
 STAGE_CONTEXTS = {
     "stages/20_build/context.md": """# Build: contract
@@ -100,6 +104,14 @@ Work moves from research to lab to validation. Contracts are checked before test
 ## Outputs
 
 - `stages/30_output/`: tested and approved versions only
+
+## Do not load
+
+`stages/90_archive/`, or files that the current plan does not name.
+
+## Check
+
+Each stage passes its own check before the next one starts.
 """,
     RESEARCH + "/context.md": """# Research: contract
 
@@ -115,6 +127,14 @@ Collect sources in references, then write findings that cite them. Findings that
 ## Outputs
 
 - `stages/20_build/21_research/outputs/`: findings for the lab
+
+## Do not load
+
+References that do not bear on the question being researched.
+
+## Check
+
+Every finding names the reference behind it, and the reviewer opens that reference to confirm it.
 """,
     LAB + "/context.md": """# Lab: contract
 
@@ -130,6 +150,14 @@ One folder per feature, holding only new or changed files with the same paths as
 ## Outputs
 
 - `stages/20_build/22_lab/`: feature folders ready to validate
+
+## Do not load
+
+Other features' folders, `stages/90_archive/`, or research that the plan does not name.
+
+## Check
+
+The reviewer compares the changes with the plan and runs its checks. Then `workspace.py validate <feature>` must pass.
 """,
     VALIDATION + "/context.md": """# Validation: contract
 
@@ -146,6 +174,14 @@ The script checks contracts, then policy, data and tests. No model decides the r
 ## Outputs
 
 - `stages/20_build/23_validation/2_tests/`: the validation report, with file-level reasons
+
+## Do not load
+
+Other features' folders, or research.
+
+## Check
+
+`workspace.py validate <feature>` passes, and the user approves that exact report.
 """,
     OUTPUT + "/context.md": """# Output: contract
 
@@ -161,6 +197,14 @@ The script archives the current version and installs the tested one. Nothing her
 
 - `stages/30_output/`: the latest approved working version
 - `stages/90_archive/`: previous versions
+
+## Do not load
+
+`stages/90_archive/`, unless an earlier version is needed.
+
+## Check
+
+`workspace.py promote <feature>` installs only the version the user approved.
 """,
 }
 FIRST_CONTEXTS = {
@@ -177,6 +221,14 @@ The user and the model build each document together. Every statement has a sourc
 ## Outputs
 
 - `stages/00_idea/`: the shared understanding that every other stage follows
+
+## Do not load
+
+Research, lab or output files, except a reference that a statement quotes.
+
+## Check
+
+The script confirms that every statement has a source, and the user approves each document.
 """,
     CONTEXT + "/context.md": """# Session context: contract
 
@@ -191,7 +243,16 @@ Record each work session and its pending tasks, so the next session can continue
 ## Outputs
 
 - `stages/10_context/session_log.md`: newest entry first
+- `stages/10_context/decisions.md`: every decision, dated
 - `stages/10_context/todo.md`: pending tasks
+
+## Do not load
+
+Older log entries or `decisions.md`, unless the current step needs them.
+
+## Check
+
+A new session can name the phase and the next step from `context.md` and the newest log entry.
 """,
 }
 
@@ -286,7 +347,7 @@ def load_config(root):
 
 
 def load_approvals(root):
-    data = {"pending": {}, "approvals": [], "gate_opened": None, "released": None, "published": []}
+    data = {"pending": {}, "approvals": [], "gate_opened": None, "released": None, "published": [], "statements": {}}
     path = root / local(root, APPROVALS)
     if path.exists():
         try:
@@ -314,6 +375,15 @@ STATEMENT = re.compile(r"^- \[([A-Z]{1,6}-\d{3,})\] +(\S.*)$")
 SOURCE = re.compile(r"^\s+- source: *(.*?)\s*$")
 STATUS = re.compile(r"^\s+- status: *(.*?)\s*$")
 QUOTED = re.compile(r'^(\S+)\s+"(.+)"$')
+BLOCK_START = re.compile(r"\s*(?:(?:[-*+]|\d+[.)]|#{1,6})(?:\s+|$)|\|)")
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])(?:\s+|$)")
+FENCE = re.compile(r"\s*```[^`]*$")
+SENTENCE_END = re.compile(r"""[.!?]["'”’»)\]}]*(?= )""")
+# A period after one of these does not end a sentence. Merging two sentences only shows more.
+ABBREVIATION = re.compile(r"(?<!\w)(?:e\.g|i\.e|etc|vs|cf|approx|p\. ?ej|ej|sr|sra|dr|dra|mr|mrs|ms|núm|pág|art|m|mme)\.$",
+                          re.I)
+MAX_CONTEXT = 300  # characters shown on each side of a quote
+MAX_ABOVE = 150  # characters shown of each heading, introduction or parent item
 PLACEHOLDER = re.compile(r"\b(TBD|TODO|FIXME|XXX)\b|<[A-Za-z][^>\n]*>|<!--|\{\{|\?\?\?|lorem ipsum")
 
 
@@ -354,6 +424,42 @@ def parse(text):
     return sections, statements, errors
 
 
+def statement_marks(text):
+    """{id: {text, section, mark}}. The mark changes with the section or any line of the statement."""
+    import hashlib
+    found, section, item = {}, None, None
+    for line in text.splitlines():
+        line = line.rstrip()
+        if not line:
+            continue
+        heading, statement = HEADING.match(line), STATEMENT.match(line)
+        if heading:
+            section, item = heading.group(1), None
+        elif statement:
+            item = found[statement.group(1)] = {"text": statement.group(2), "section": section, "lines": [line]}
+        elif line[0] in " \t" and item:
+            item["lines"].append(line)
+    for item in found.values():
+        raw = "\n".join([item["section"] or "", *item.pop("lines")])
+        item["mark"] = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    return found
+
+
+def has_statements(rel):
+    return rel.endswith(".md") and Path(rel).name != "context.md"
+
+
+def baseline(log, rel):
+    """The statements of the latest approved version of a document, or None if they weren't kept."""
+    kept = log["statements"].get(rel)
+    latest = {a["document"]: a["sha256"] for a in log["approvals"]}
+    return kept["marks"] if kept and kept["sha256"] == latest.get(rel) else None
+
+
+def keep_baseline(root, log, rel, sha):
+    log["statements"][rel] = {"sha256": sha, "marks": statement_marks(read(root / rel))}
+
+
 def source_error(root, rel, source):
     if source == "user" or re.fullmatch(r'user "[^"]+"', source):
         return None
@@ -381,6 +487,113 @@ def source_error(root, rel, source):
     return None if quote in content else f'quote not found in {name}: "{quote[:60]}"'
 
 
+def split_blocks(text):
+    """Split Markdown into blocks: (lines, follows a blank line, "open" or "inside" a code fence, or None)."""
+    blocks, current, fenced, blank, gap, code = [], [], False, False, False, None
+    def close():
+        if current:
+            blocks.append((current[:], gap, code))
+            current.clear()
+    for line in text.splitlines():
+        if not line.strip():
+            close()
+            blank = True
+            continue
+        heading = line.lstrip().startswith("#") and BLOCK_START.match(line)
+        if BLOCK_START.match(line):
+            close()
+        fence = FENCE.match(line)
+        if not current:
+            gap, code, blank = blank, "inside" if fenced else "open" if fence else None, False
+        current.append(line)
+        fenced ^= bool(fence)
+        if heading:
+            close()
+    close()
+    return blocks
+
+
+def sentence_starts(block):
+    """Offsets inside a block, after its start, where a new sentence begins."""
+    marker = BLOCK_START.match(block)
+    return [end.end() for end in SENTENCE_END.finditer(block, marker.end() if marker else 0)
+            if not ABBREVIATION.search(block, 0, end.start() + 1) and not block[end.end() + 1].islower()]
+
+
+def blocks_above(blocks):
+    """For each block, what is above it: headings, then the list's introduction and parent items."""
+    result, headings, items = [], [], []
+    intro, in_list, paragraph = "", False, ""  # paragraph: the last one that could introduce a list
+    for lines, gap, code in blocks:
+        first, joined = lines[0], " ".join(" ".join(lines).split())
+        indent = len(first.expandtabs()) - len(first.expandtabs().lstrip())
+        heading = first.lstrip().startswith("#") and BLOCK_START.match(first)
+        item = LIST_ITEM.match(first)
+        previous_is_paragraph = bool(result) and result[-1][1]
+        is_paragraph = False
+        if code == "inside":
+            above = [text for _, text in headings]
+            if in_list:
+                above += [intro] + [text for _, text in items]
+        elif heading:
+            level = len(joined) - len(joined.lstrip("#"))
+            headings = [h for h in headings if h[0] < level]
+            above = [text for _, text in headings]
+            headings.append((level, re.sub(r"(^|\s+)#+$", "", joined[level:].strip())))
+            items, intro, in_list, paragraph = [], "", False, ""
+        else:
+            items = [i for i in items if i[0] < indent]
+            if item and not in_list:
+                bold = re.fullmatch(r"(\*\*|__).+\1", paragraph)  # a bold line often stands in for a heading
+                introduces = bold or paragraph.rstrip("*_").endswith(":") or (not gap and previous_is_paragraph)
+                intro, in_list = paragraph if introduces else "", True
+            elif not item and not items:
+                intro, in_list = "", False
+                if code:
+                    paragraph = ""
+                elif not first.lstrip().startswith("|"):
+                    paragraph = joined[([0] + sentence_starts(joined))[-1]:].strip()
+                    is_paragraph = True
+            above = [text for _, text in headings]
+            if in_list:
+                above += [intro] + [text for _, text in items]
+            if item:
+                items.append((indent, LIST_ITEM.sub("", joined, count=1)))
+        above = ["…" + a[-MAX_ABOVE:] if len(a) > MAX_ABOVE else a for a in above if a]
+        result.append(("".join(a + " > " for a in above), is_paragraph))
+    return [prefix for prefix, _ in result]
+
+
+def quote_context(text, quote):
+    """Return the distinct source sentences that contain the quote, in order, each after what is above it."""
+    blocks = split_blocks(text)
+    parts, breaks, offsets, offset = [], [0], [], 0
+    for lines, _, _ in blocks:
+        joined = " ".join(" ".join(lines).split())
+        offsets.append(offset)
+        breaks.append(offset)
+        breaks += [offset + start for start in sentence_starts(joined)]
+        parts.append(joined)
+        offset += len(joined) + 1
+    prefixes = blocks_above(blocks)
+    content, quote = " ".join(parts), " ".join(quote.split())
+    breaks.append(len(content))
+    found, at = {}, content.find(quote) if quote else -1
+    while at >= 0:
+        stop = at + len(quote)
+        start = breaks[bisect.bisect_right(breaks, at) - 1]
+        end = breaks[bisect.bisect_left(breaks, stop)]
+        before, after = content[start:at].lstrip(), content[stop:end].rstrip()
+        if len(before) > MAX_CONTEXT:
+            before = "…" + before[-MAX_CONTEXT:]
+        if len(after) > MAX_CONTEXT:
+            after = after[:MAX_CONTEXT] + "…"
+        prefix = prefixes[bisect.bisect_right(offsets, start) - 1]
+        found[prefix + before + quote + after] = None
+        at = content.find(quote, at + 1)
+    return list(found)
+
+
 def statement_errors(root, rel, text):
     sections, statements, errors = parse(text)
     errors += placeholders(text)
@@ -405,15 +618,26 @@ def statement_errors(root, rel, text):
     return errors
 
 
+def split_sections(text):
+    """Return {heading: body} for the second-level headings."""
+    parts = re.split(r"^## +(.+?)\s*$", text, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def stage_warnings(text):
+    return [] if "Check" in split_sections(text) else ["no Check section"]
+
+
 def stage_errors(root, text):
     errors = placeholders(text)
-    parts = re.split(r"^## +(.+?)\s*$", text, flags=re.M)
-    sections = dict(zip(parts[1::2], parts[2::2]))
-    for name in ("Inputs", "Process", "Outputs"):
+    sections = split_sections(text)
+    for name in ("Inputs", "Process", "Outputs", "Do not load", "Check"):
+        if name in ("Do not load", "Check") and name not in sections:
+            continue  # contracts from before these sections existed stay valid
         body = sections.get(name, "")
         if not body.strip():
             errors.append(f"missing or empty section: {name}")
-        elif name != "Process":
+        elif name in ("Inputs", "Outputs"):
             paths = re.findall(r"^- `([^`]+)`", body, flags=re.M)
             if not paths:
                 errors.append(f"{name} must list paths in backticks")
@@ -655,6 +879,8 @@ def record(root, names, message, session):
         if path.is_file() and digest(path) == sha:
             log["approvals"].append({"document": rel, "sha256": sha, "approved_by": "user", "message": message,
                                      "session": session, "at": now()})
+            if has_statements(rel):
+                keep_baseline(root, log, rel, sha)
             approved.append(rel)
         else:
             changed.append(rel)
@@ -728,6 +954,7 @@ def cmd_init(args):
     files.update({f"{IDEA}/{p.name}": read(p) for p in sorted((templates / "idea").glob("*.md"))})
     files.update({f"{CONTEXT}/{p.name}": read(p) for p in sorted((templates / "context").glob("*.md"))})
     files.update(FIRST_CONTEXTS)
+    files[CONTEXT + "/plans/_template.md"] = read(templates / "plan.md")
     files[CONTEXT + "/raw_inputs/.gitkeep"] = files[CONTRACTS + "/schemas/.gitkeep"] = ""
     create(target, {k: v.replace("{{NAME}}", name) for k, v in files.items()})
     write_json(target / CONFIGS[0], {"name": name, "security": {"level": "", "reason": ""}, "test_commands": [],
@@ -776,6 +1003,17 @@ def cmd_contracts(root, args):
         print(f"{'invalid ' if r['errors'] else 'approved' if r['approved'] else 'unsigned'}    {rel}")
         for error in r["errors"]:
             print(f"            {error}")
+        path = root / rel
+        if path.name == "context.md" and path.is_file() and "file is not UTF-8 text" not in r["errors"]:
+            for warning in stage_warnings(read(path)):
+                print(f"            warning: {warning}")
+    log = load_approvals(root)
+    missing = [rel for rel, r in result.items()
+               if r["approved"] and has_statements(rel) and baseline(log, rel) is None]
+    for rel in missing:  # approved before baselines were kept, or by an older copy of the script
+        keep_baseline(root, log, rel, result[rel]["sha256"])
+    if missing:
+        write_json(root / local(root, APPROVALS), log)
     failed = unmet(result)
     write_json(root / local(root, CONTRACT_REPORT), {"passed": not failed, "documents": result})
     print(f"{'FAILED' if failed else 'PASSED'}: {len(result) - len(failed)} of {len(result)} contracts valid and approved")
@@ -805,17 +1043,57 @@ def cmd_request(root, args):
         print("Nothing was requested. Fix these first.")
         return 1
     mark_pending(root, names)
+    log = load_approvals(root)
     for rel in names:
-        if rel.endswith(".md") and not rel.endswith("context.md"):
-            statements = [s for s in parse(read(root / rel))[1] if s["id"]]
+        if has_statements(rel):
+            text = read(root / rel)
+            statements = [s for s in parse(text)[1] if s["id"]]
+            old, unchanged = None if args.full else baseline(log, rel), 0
+            if old is None:
+                print(f"\n{rel}: {len(statements)} statements")
+            else:
+                statements, unchanged = print_changes(rel, statements, old, statement_marks(text))
             told = [s for s in statements if any(x.startswith("user") for x in s["sources"])]
             deferred = [s for s in statements if s["status"]]
-            print(f"\n{rel}: {len(statements)} statements")
             for title, group in (("Confirm you said this", told), ("Deferred by you", deferred)):
                 for s in group:
                     print(f"  {title}: [{s['id']}] {s['text']}")
+            for s in statements:
+                for source in s["sources"]:
+                    match = QUOTED.match(source)
+                    if not match or match.group(1) == "user":
+                        continue
+                    name, quote = match.groups()
+                    sentences = quote_context(read(root / relative(root, root / name)), quote)
+                    print(f"  Check the source: [{s['id']}] {s['text']}")
+                    for sentence in sentences[:3]:
+                        print(f"    {name}: {sentence}")
+                    if len(sentences) > 3:
+                        print(f"    and {len(sentences) - 3} more places")
+            if unchanged:
+                print("  Run request with --full to list the unchanged ones too")
     print("\nAsk the user to reply: approve")
     return 0
+
+
+def print_changes(rel, statements, old, marks):
+    """Print what differs from the approved version. Returns the new and changed statements, and the unchanged count."""
+    differ = [s for s in statements if s["id"] not in old or old[s["id"]]["mark"] != marks[s["id"]]["mark"]]
+    changed = [s for s in differ if s["id"] in old]
+    removed = [i for i in old if i not in marks]
+    unchanged = len(statements) - len(differ)
+    print(f"\n{rel}: {len(statements)} statements. Since the last approval: {len(differ) - len(changed)} new, "
+          f"{len(changed)} changed, {len(removed)} removed, {unchanged} unchanged")
+    for s in changed:
+        was = old[s["id"]]
+        print(f"  Changed: [{s['id']}] {marks[s['id']]['text']}")
+        if was["text"] != marks[s["id"]]["text"]:
+            print(f"    was: {was['text']}")
+        if was["section"] != marks[s["id"]]["section"]:
+            print(f"    moved from: {was['section'] or '(no section)'}")
+    for i in removed:
+        print(f"  Removed: [{i}] {old[i]['text']}")
+    return differ, unchanged
 
 
 def mark_pending(root, names):
@@ -1207,6 +1485,42 @@ def agreed(path):
     return parse(re.sub(r"<!--.*?-->", "", read(path), flags=re.S))[1]
 
 
+def without_sources(text):
+    """A document without source lines and HTML comments, with blank lines only before "##" headings."""
+    # One pass, so that "<!--" quoted in a source line doesn't start a comment.
+    text = re.sub(r"<!--.*?-->|^[ \t]+- source:[^\n]*", "", text, flags=re.M | re.S)
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    return "\n".join("\n" + line if line.startswith("## ") else line for line in lines).strip("\n")
+
+
+def idea_documents(root):
+    """The .md documents of the idea stage, without context.md files: requirement and architecture first."""
+    found = [p.relative_to(root).as_posix() for p in (root / IDEA).rglob("*.md")
+             if p.is_file() and p.name != "context.md"]
+    return sorted(found, key=lambda rel: (rel != PRD, rel != ARC, rel))
+
+
+def resume_size(root, text):
+    """Estimated tokens of what "Resume here" reads: (total, [(tokens, rel), ...] heaviest first)."""
+    paths = [root / name for name in ("AGENTS.md", "CLAUDE.md", "context.md")]
+    paths += [p for p in (root / IDEA).rglob("*") if p.name != ".gitkeep"]
+    sizes = [(round(len(text) / CHARS_PER_TOKEN), "this brief")]
+    agents = root / "AGENTS.md"
+    rules = agents.read_text(encoding="utf-8", errors="replace") if agents.is_file() else ""
+    stripped = idea_documents(root) if re.search(r"(?:workspace|mwp)\.py idea\b", rules) else []
+    for path in paths:
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:  # missing, or a folder
+            continue
+        rel = path.relative_to(root).as_posix()
+        if rel in stripped:
+            content = without_sources(content)
+        sizes.append((round(len(content) / CHARS_PER_TOKEN), rel))
+    sizes.sort(key=lambda item: (-item[0], item[1]))
+    return sum(tokens for tokens, _ in sizes), sizes
+
+
 def brief(root):
     config, log, result = load_config(root), load_approvals(root), check_contracts(root)
     waiting = [rel for rel, r in result.items() if not r["approved"]]
@@ -1243,12 +1557,38 @@ def brief(root):
     log_path = root / CONTEXT / "session_log.md"
     entries = re.split(r"^(?=## )", read(log_path), flags=re.M)[1:] if log_path.is_file() else []
     lines.append("Last session entry:\n" + (entries[0].strip()[:1200] if entries else "none yet"))
+    total, sizes = resume_size(root, "\n".join(lines))
+    size = f"Resume size: about {round(total, -2):,} tokens"
+    if total > RESUME_LIMIT:
+        heaviest = ", ".join(f"{rel} ({round(tokens, -2):,})" for tokens, rel in sizes[:3])
+        size += f", above the suggested {RESUME_LIMIT:,}. Heaviest: {heaviest}"
+    lines.append(size)
     return "\n".join(lines)
 
 
 def cmd_status(root, args):
     say_project(root)
     print(brief(root))
+    return 0
+
+
+def cmd_idea(root, args):
+    documents = idea_documents(root)
+    names = []
+    for name in args.documents:
+        rel = resolve(name, documents) or relative(root, name)
+        if rel not in documents:
+            raise Problem(f"{name} is not a document in {IDEA}/, or its name is ambiguous; use its full path")
+        names.append(rel)
+    result = check_contracts(root)
+    for rel in names or documents:
+        print(f"=== {rel} ({'approved' if result[rel]['approved'] else 'NOT approved'})")
+        print(without_sources((root / rel).read_text(encoding="utf-8-sig", errors="replace")) + "\n")
+    others = sorted(p.relative_to(root).as_posix() for p in (root / IDEA).rglob("*")
+                    if p.is_file() and p.suffix != ".md" and p.name != ".gitkeep")
+    if others:
+        print(f"Also in {IDEA}/: {', '.join(others)}")
+    print("Sources are left out. Open the document itself to edit it, approve it or check where a statement came from.")
     return 0
 
 
@@ -1683,7 +2023,10 @@ def main():
     init.add_argument("dir")
     init.add_argument("--name")
     sub.add_parser("add").add_argument("module", choices=sorted(MODULES))
-    sub.add_parser("request").add_argument("documents", nargs="+")
+    request = sub.add_parser("request")
+    request.add_argument("documents", nargs="+")
+    request.add_argument("--full", action="store_true", help="list every statement, not only what changed")
+    sub.add_parser("idea").add_argument("documents", nargs="*")
     for name in ("validate", "promote"):
         sub.add_parser(name).add_argument("feature")
     sub.add_parser("publish").add_argument("version")
@@ -1699,7 +2042,7 @@ def main():
         if not root:
             raise Problem("no workspace project here; use --project DIR")
         return {"add": cmd_add, "status": cmd_status, "contracts": cmd_contracts, "request": cmd_request,
-                "approve": cmd_approve, "unlock": cmd_unlock, "validate": cmd_validate,
+                "idea": cmd_idea, "approve": cmd_approve, "unlock": cmd_unlock, "validate": cmd_validate,
                 "promote": cmd_promote, "publish": cmd_publish}[args.command](root, args)
     except Problem as e:
         print(f"Error: {e}")

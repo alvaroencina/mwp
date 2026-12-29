@@ -13,6 +13,7 @@ Un skill [Claude Code](https://claude.com/claude-code) pour organiser vos projet
 - **Le travail est privé ; le produit se partage.** L'espace de travail va dans un dépôt privé. `publish` n'envoie que les versions approuvées vers un autre dépôt, qui a son propre historique.
 - **Une sécurité adaptée au projet.** Six questions déterminent si le projet peut se passer de document de sécurité, s'il lui en faut un court, ou s'il lui faut un modèle de menaces et une politique.
 - **Opus planifie et relit, Sonnet construit.** Opus fait la recherche et définit chaque bloc de travail par écrit, un sous-agent Sonnet le construit, puis Opus vérifie le résultat avant de demander votre approbation. Le modèle le plus cher sert là où il est le plus utile.
+- **Tout garder, charger peu.** Rien n'est supprimé de l'historique, mais chaque session ne lit que ce qui est actuel et en attente. Elle remonte plus loin quand vous ou la tâche en avez besoin. `status` estime combien de tokens il faut pour reprendre.
 
 Il s'appuie sur la Méthodologie de contexte interprétable (Interpretable Context Methodology) de Jake Van Clief et David McDermott. Le classique système de fichiers et de dossiers. En gros, des fichiers et des dossiers qui guident le modèle et le tiennent à jour, avec quelques améliorations que j'y ai apportées à partir de mon travail avec le modèle. Voir les [crédits](#crédits).
 
@@ -48,6 +49,8 @@ Chaque énoncé des documents de l'idée a un identifiant et une source :
 
 Si la citation ne figure pas mot pour mot dans ce fichier, la vérification échoue. Les énoncés marqués `source: user` sont présentés à part avant votre approbation, pour que vous puissiez confirmer que vous les avez vraiment dits. Une exigence déduite n'a pas de source : le modèle doit donc en trouver une ou vous poser la question.
 
+Au moment de demander votre approbation, `request` montre la phrase complète autour de chaque citation, avec son titre et l'introduction de sa liste. Vous voyez ainsi si l'original disait « jamais », ou s'il était classé hors de la portée. Pour un document déjà approuvé, il ne montre que ce qui est nouveau, modifié ou supprimé ; `--full` montre tout.
+
 ## Prérequis
 
 - Python 3, avec la bibliothèque standard uniquement. Testé avec Python 3.14 sous Windows 11, pas encore sous macOS ni Linux.
@@ -82,6 +85,8 @@ Dans Claude Code :
 5. **Publiez, si vous le souhaitez.** Voir la section suivante.
 
 Pour reprendre plus tard, ouvrez une session dans le projet. Le modèle reçoit un court résumé avec la phase, les questions ouvertes et la prochaine étape.
+
+Les documents de l'idée grandissent, et les sources y prennent beaucoup de place. Le modèle reprend donc avec `workspace.py idea`, qui les affiche sans leurs sources, et n'ouvre le document complet que pour le modifier ou vérifier un point. Chaque décision est conservée avec sa date dans `decisions.md`, qui n'est pas lu au départ.
 
 ### Où ranger vos projets
 
@@ -139,12 +144,12 @@ Vous choisissez le niveau avec le modèle pendant la construction de l'idée, et
 <projet>/
 ├── .claude/settings.json     garde les sessions en arrière-plan dans ce dossier
 ├── AGENTS.md, CLAUDE.md      identité et comment reprendre
-├── context.md                phase actuelle, décisions, prochaines étapes
+├── context.md                phase actuelle, décisions en vigueur, prochaines étapes
 ├── workspace.json            tests, niveau de sécurité, déclencheurs, destination de publication
 ├── workspace.py              le script de vérification
 └── stages/
     ├── 00_idea/              compréhension commune, approuvée en premier
-    ├── 10_context/           journal des sessions, tâches, documents d'origine
+    ├── 10_context/           journal des sessions, décisions, plans, tâches, documents d'origine
     ├── 20_build/             recherche, laboratoire, validation
     ├── 30_output/            dernière version approuvée qui fonctionne
     └── 90_archive/           versions approuvées précédentes
@@ -156,7 +161,8 @@ La spécification complète se trouve dans [`SKILL.md`](SKILL.md) et les niveaux
 
 ## Limites
 
-- Le script prouve qu'une citation existe, pas qu'elle appuie l'énoncé. C'est le rôle de votre approbation.
+- Le script prouve qu'une citation existe, pas qu'elle appuie l'énoncé. C'est le rôle de votre approbation. Le sens peut aussi dépendre d'un texte plus éloigné que celui que montre `request`.
+- La taille affichée par `status` est une estimation. Il avertit au-delà de 8 000 tokens, mais ne bloque rien.
 - Pour les contrats des étapes, le format et l'approbation sont vérifiés, mais pas les sources.
 - `publish` a été testé avec des dépôts Git locaux, pas encore avec GitHub. Faites le premier essai avec un dépôt privé.
 - Avant de publier, le script cherche des secrets, mais seulement dans des formats de clé courants. Il ne peut pas non plus savoir si un dépôt est public ou privé.

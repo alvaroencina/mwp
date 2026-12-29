@@ -13,6 +13,7 @@ A [Claude Code](https://claude.com/claude-code) skill for project workspaces. Th
 - **The work is private; the product is shared.** The workspace goes in a private repository. `publish` takes only approved versions to another repository, with its own history.
 - **Security that fits the project.** Six questions decide whether it needs no security document, a short one, or a threat model and policy.
 - **Opus plans and reviews, Sonnet builds.** Opus researches and defines each chunk of work in writing, a Sonnet subagent builds it, and Opus checks the result before asking for your approval. The most expensive model is used where it helps most.
+- **Keep everything, load little.** Nothing is deleted from the history, but each session reads only what is current and pending. It goes further back when you or the task need it. `status` estimates how many tokens it takes to resume.
 
 It builds on the Interpretable Context Methodology by Jake Van Clief and David McDermott. The classic system of files and folders. Basically, files and folders that guide the model and keep it up to date, along with some improvements I've added based on my own work with the model. See [Credits](#credits).
 
@@ -48,6 +49,8 @@ Every statement in the idea documents has an ID and a source:
 
 If the quote isn't in that file, word for word, the check fails. Statements marked `source: user` are listed separately before you approve, so you can confirm you really said them. An inferred requirement has no source, so the model has to find one or ask you.
 
+When asking for your approval, `request` shows the full sentence around each quote, with its heading and list introduction. That way you can see if the original said "never", or was listed as out of scope. For a document approved before, it shows only what is new, changed or removed; `--full` shows everything.
+
 ## Requirements
 
 - Python 3, standard library only. Tested with Python 3.14 on Windows 11, not yet on macOS or Linux.
@@ -82,6 +85,8 @@ In Claude Code:
 5. **Publish, if you want to.** See the next section.
 
 To resume later, open a session in the project. The model gets a short brief with the phase, open questions and next step.
+
+The idea documents grow, and much of them is sources. So the model resumes with `workspace.py idea`, which prints them without the sources, and opens the full document only to edit or check it. Every decision is kept with its date in `decisions.md`, which is not read at the start.
 
 ### Where to keep your projects
 
@@ -139,12 +144,12 @@ You choose the level with the model while building the idea, and approve it like
 <project>/
 ├── .claude/settings.json     keeps background sessions in this folder
 ├── AGENTS.md, CLAUDE.md      identity and how to resume
-├── context.md                current phase, decisions, next steps
+├── context.md                current phase, live decisions, next steps
 ├── workspace.json            tests, security level, triggers, publish destination
 ├── workspace.py              the checker
 └── stages/
     ├── 00_idea/              shared understanding, approved first
-    ├── 10_context/           session log, to-dos, raw inputs
+    ├── 10_context/           session log, decisions, plans, to-dos, raw inputs
     ├── 20_build/             research, lab, validation
     ├── 30_output/            latest approved working version
     └── 90_archive/           previous approved versions
@@ -156,7 +161,8 @@ Each project gets its own copy of `workspace.py`, so the checks don't depend on 
 
 ## Limits
 
-- The script proves that a quote exists, not that it supports the statement. Your approval covers that.
+- The script proves that a quote exists, not that it supports the statement. Your approval covers that. Its meaning can also depend on text further away than what `request` shows.
+- The size shown by `status` is an estimate. It warns above 8,000 tokens, but blocks nothing.
 - Stage contracts are checked for format and approval, not for sources.
 - `publish` has been tested with local Git repositories, not yet with GitHub. Try it first with a private repository.
 - Before publishing, the script looks for secrets, but only in common key formats. It also can't tell whether a repository is public or private.

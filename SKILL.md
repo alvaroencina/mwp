@@ -6,7 +6,7 @@ license: MIT
 compatibility: Needs Python 3, and Git Bash on Windows. The approval and guard hooks are written for Claude Code.
 metadata:
   author: alvaroencina
-  version: "2.6.2"
+  version: "2.7.0"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -14,6 +14,8 @@ metadata:
 # Project workspace
 
 A project's folders are its memory. Any model, in any session, should be able to read them and continue in the same direction. `stages/00_idea/` is the shared understanding between the user and the model: build it first, together. All other work follows from it.
+
+**Keep everything, load little.** Nothing is deleted from the history, but a session loads only what is current and pending: `status`, `context.md`, `idea`, and the plan for its chunk. Go further back (older session log entries, `decisions.md`, finished plans, full documents, raw inputs, the archive) only when the user asks or the task needs it, and then search for the part needed instead of reading whole files.
 
 A throwaway one-off task doesn't need this. Say so and just do the task.
 
@@ -26,8 +28,9 @@ The script is `scripts/workspace.py` in this skill, and each project gets its ow
 | `init <dir> --name "<name>"` | Creates the first folders. Skill copy only |
 | `add <module>` | Adds `dictionary`, `standards`, `security-baseline` or `security-elevated`. Skill copy only |
 | `status` | Prints the resume brief |
+| `idea [document...]` | Prints the documents of `00_idea/` without their sources, for reading |
 | `contracts` | Checks every contract and writes `contract_report.json` |
-| `request <document...>` or `request all` | Checks documents and marks them as awaiting approval |
+| `request <document...>` or `request all` | Checks documents and marks them as awaiting approval. Lists what changed since the last approval; `--full` lists every statement |
 | `unlock` | Creates research, lab, validation and output once the idea is approved |
 | `validate <feature>` | Checks contracts, then policy, data and tests |
 | `promote <feature>` | Archives the current output and installs the tested version |
@@ -42,12 +45,12 @@ Commands find the project from the current folder. Use `--project <dir>` before 
 <project>/
 ├── .claude/settings.json     keeps background sessions in this folder
 ├── AGENTS.md, CLAUDE.md      identity and how to resume (CLAUDE.md imports AGENTS.md)
-├── context.md                current phase, decisions, next steps
+├── context.md                current phase, live decisions, next steps
 ├── workspace.json            tests, security level, triggers, publish destination
 ├── workspace.py              the checker
 └── stages/
     ├── 00_idea/              shared understanding, approved first
-    ├── 10_context/           session_log.md, todo.md, raw_inputs/
+    ├── 10_context/           session_log.md, decisions.md, todo.md, raw_inputs/, plans/
     ├── 20_build/
     │   ├── 21_research/      references/ (source material), outputs/ (findings)
     │   ├── 22_lab/<feature>/ one folder per feature
@@ -115,8 +118,8 @@ Every statement in these documents needs an ID and a source:
 
 ## Approvals
 
-1. Show the user the document, and point out the `source: user` items and deferred questions.
-2. Run `request <document>` and ask the user to reply **`approve`** (`aprobado` and `approuvé` also work). When several are waiting, that approves everything requested in this session; `approve <document>` and `approve all` also work. If several projects are waiting in the same session, nothing is approved until the user names one: `approve <project folder>`, or `publicar <project folder>` for a publication.
+1. Show the user the document, or, if it was approved before, what changed in it. Point out the `source: user` items and deferred questions.
+2. Run `request <document>`. For a document approved before, it lists only what is new, changed or removed since then: tell the user how many statements are unchanged, and add `--full` when they want everything. Show the user its "Check the source" lines, pointing out any sentence that says something different from its statement (such as a negation left out of the quote, or an item listed as out of scope), and ask the user to reply **`approve`** (`aprobado` and `approuvé` also work). When several are waiting, that approves everything requested in this session; `approve <document>` and `approve all` also work. If several projects are waiting in the same session, nothing is approved until the user names one: `approve <project folder>`, or `publicar <project folder>` for a publication.
 3. A hook records the approval from the user's own message. Check the confirmation before continuing.
 
 Only an explicit reply counts. If the user says "looks good" or "approve, but change X", nothing is recorded: make the change if there is one, request again, and ask for a clear answer. Never write to `approvals.json`, and never describe something as approved or closed before the script confirms it.
@@ -125,17 +128,21 @@ Outside Claude Code there is no hook, so the user runs `python workspace.py appr
 
 Any edit voids a document's approval. Say so when you propose one.
 
+After updating the script of an older project, run `contracts` once: it records the statements of the documents that are still as approved, so the next `request` can list only the changes.
+
 ## Who does what
 
 **Opus plans and reviews, Sonnet builds.** This applies to every chunk of work:
 
-1. **Opus defines it.** Research what it needs, settle the open decisions with the user, and write a brief: the goal, the files to read and change, the expected behavior, what is out of scope, and the checks that prove it is done. Save it in `stages/10_context/plans/`.
+1. **Opus defines it.** Research what it needs, settle the open decisions with the user, and write a brief as a copy of `stages/10_context/plans/_template.md` (projects without it: copy the skill's `templates/plan.md`), saved as `stages/10_context/plans/<feature>.md`. It holds the goal, the exact files to read, what not to load, the files to change, the expected behavior, what is out of scope, and the checks that prove it is done.
 2. **Sonnet builds it.** Start a new subagent with `model: "sonnet"` for each chunk, and give it only that brief. If the brief leaves something open, it stops and asks instead of deciding.
 3. **Opus reviews it.** Read the changes against the brief and run the checks yourself; the builder's report is not proof. Send corrections back to Sonnet. Only then request the user's approval.
 
 If the brief can't be made complete, the chunk is too big or needs more research: split it or go back to step 1. If the session itself runs on Sonnet, tell the user before planning or reviewing. In other tools, use the strongest model to plan and review and a cheaper one to build.
 
 ## Research, lab, validation, output
+
+Stage contracts name folders and stay stable; the exact files for a chunk go in its plan, so they don't void an approval. Older projects show a "no Check section" warning only when `contracts` runs with a 2.7 or later script; don't rewrite their approved contracts only to remove it.
 
 - **Research:** save source material in `references/` and findings in `outputs/`. If a finding challenges the idea, propose a change to `00_idea/`.
 - **Lab:** each feature folder holds only new or changed files, using the same paths they will have in `30_output/`. Keep notes in `_notes/`, which is never promoted. List paths to remove in `.workspace-delete`, one per line.
@@ -174,12 +181,14 @@ After `00_idea/` changes, lab work can continue, but validation and promotion wa
 
 - **Start:** follow "Resume here" in the project's `AGENTS.md`. State the direction and next step before you work.
 - **One step, one conversation:** when a feature or plan step is done, finish the log and next steps, then ask the user to start a fresh conversation. A long conversation is re-read on every call; the folders already hold what the next one needs. Subagents that build get one task each, not a whole step.
-- **Opus plans and reviews, Sonnet builds:** see "Who does what" below.
+- **Opus plans and reviews, Sonnet builds:** see "Who does what" above.
 - **One folder, one session:** never work in a second copy of the project (a git worktree or a clone) without asking the user, because context written there doesn't reach the main folder. `init` sets `worktree.bgIsolation` to `none` so background sessions stay in it. That also means two sessions at once can overwrite each other, so run one at a time.
 - **Open-ended searches:** stop after about 10 minutes, say what wasn't found, and ask the user how to continue.
-- **When a decision is made:** add a dated line to `context.md` that points to the document with the detail.
+- **When a decision is made:** add a dated line at the top of `stages/10_context/decisions.md` that points to the document with the detail. If it replaces an earlier one, mark that line "(replaced on YYYY-MM-DD)" instead of deleting it. Put it in `context.md` too only while it affects the current step and no other document holds it.
+- **Projects with their decision history in `context.md`:** offer to move it. Once the user agrees, move every line to `decisions.md` word for word, mark the replaced ones, update the project's `AGENTS.md` rule, and check that no line was lost.
 - **End:** add an entry at the top of `session_log.md` as `## YYYY-MM-DD: title`, with what was done, what failed, what was decided and what's next. Update the phase and next steps in `context.md`, and remove what is done: it holds only what is current.
+- **Resume size:** if `status` says it is above 8,000 tokens, tell the user and propose moving detail out of the heaviest files or shortening `context.md`. It is an estimate and blocks nothing; never cut an approved document without asking. A project whose `AGENTS.md` still asks to read every document in `00_idea/` can be moved to `idea` by updating its `workspace.py` copy and that step, once the user agrees.
 
 ## What the checks can't do
 
-Tell the user when it matters: the script proves a quote exists, not that it supports the statement. Stage contracts are checked for format and approval, not for sources. The secret search before publishing knows only common key formats, and the script can't see whether a repository is public. The approval log protects against model mistakes, not deliberate forgery. The hooks match shell commands by text, so they can miss an unusual one.
+Tell the user when it matters: the script proves a quote exists, not that it supports the statement. `request` shows the sentence with its headings and list introduction, but meaning can also depend on text further away. Stage contracts are checked for format and approval, not for sources. The secret search before publishing knows only common key formats, and the script can't see whether a repository is public. The approval log protects against model mistakes, not deliberate forgery. The hooks match shell commands by text, so they can miss an unusual one.

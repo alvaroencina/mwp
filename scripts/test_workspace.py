@@ -203,6 +203,89 @@ def test_quote_may_wrap_lines(project):
     assert cli(project, "request", PRD).returncode == 0
 
 
+@pytest.mark.parametrize("text, quote, expected", [
+    ("Intro. We must never export to CSV. Outro.", "export to CSV", ["We must never export to CSV."]),
+    ("Intro.\nReports must never\nbe exported to CSV\nfiles. Outro.", "exported to CSV",
+     ["Reports must never be exported to CSV files."]),
+    ("Do not ship:\n- export to CSV files\n* export to PDF files\n2) print the report", "export to CSV",
+     ["Do not ship: > - export to CSV files"]),
+    ("# Never do this\nExport to CSV files\n\nLater text", "Export to CSV", ["Never do this > Export to CSV files"]),
+    ("| format | rule |\n| CSV export | never |\n| PDF export | always |", "CSV export", ["| CSV export | never |"]),
+    ("1. Export to CSV files. Not PDF.", "Export to CSV", ["1. Export to CSV files."]),
+    ('He said "never export to CSV." Then left.', "export to CSV", ['He said "never export to CSV."']),
+    ("Use a format, e.g. csv for exports. Outro.", "for exports", ["Use a format, e.g. csv for exports."]),
+    ("Formatos, p. ej. único csv para exportar. Fin.", "para exportar", ["Formatos, p. ej. único csv para exportar."]),
+    ("Never export files, e.g. CSV exports. Outro.", "CSV exports", ["Never export files, e.g. CSV exports."]),
+    ("No exportar archivos, p. ej. CSV exports. Fin.", "CSV exports", ["No exportar archivos, p. ej. CSV exports."]),
+    ("Intro. Ask DR. Smith vs. Mme. Roy, 2 exports. Outro.", "2 exports", ["Ask DR. Smith vs. Mme. Roy, 2 exports."]),
+    ("Intro. Ask (Cf. Annex 2) about the núm. 4 exports. Outro.", "4 exports",
+     ["Ask (Cf. Annex 2) about the núm. 4 exports."]),
+    ("We sell alarms. Export to CSV. Outro.", "Export to CSV", ["Export to CSV."]),
+    ("Never export to CSV. Always export to CSV. Never export to CSV.", "export to CSV",
+     ["Never export to CSV.", "Always export to CSV."]),
+    ("Intro. We never ship. Export to CSV is wrong. Outro.", "ship. Export to CSV",
+     ["We never ship. Export to CSV is wrong."]),
+    ("a" * 400 + " export to CSV " + "b" * 400, "export to CSV",
+     ["…" + "a" * 299 + " export to CSV " + "b" * 299 + "…"]),
+    ("a" * 299 + " export to CSV " + "b" * 299, "export to CSV", ["a" * 299 + " export to CSV " + "b" * 299]),
+])
+def test_quote_context(text, quote, expected):
+    assert workspace.quote_context(text, quote) == expected
+
+
+@pytest.mark.parametrize("text, quote, expected", [
+    ("# Scope\n\nWe will not build:\n\n- Reports\n  - Export to CSV", "Export to CSV",
+     ["Scope > We will not build: > Reports > - Export to CSV"]),
+    ("Out of scope:\n- Export to CSV", "Export to CSV", ["Out of scope: > - Export to CSV"]),
+    ("# A\n## B\n### C\n## D\nExport to CSV", "Export to CSV", ["A > D > Export to CSV"]),
+    ("# A\n## B\n# C\nExport to CSV", "Export to CSV", ["C > Export to CSV"]),
+    ("# A\n## Export to CSV", "Export to CSV", ["A > ## Export to CSV"]),
+    ("Intro. Never build:\n\n- PDF files\n\n- CSV files", "files",
+     ["Never build: > - PDF files", "Never build: > - CSV files"]),
+    ("**Never build:**\n\n- Export to CSV", "Export to CSV", ["**Never build:** > - Export to CSV"]),
+    ("**Out of scope**\n\n- Export to CSV", "Export to CSV", ["**Out of scope** > - Export to CSV"]),
+    ("Never build:\n\n- PDF\n\nExport to CSV.", "Export to CSV", ["Export to CSV."]),
+    ("Never build:\n\n- PDF\n\nLater.\n\n- Export to CSV", "Export to CSV", ["- Export to CSV"]),
+    ("Never build:\n\n# New\n\n- Export to CSV", "Export to CSV", ["New > - Export to CSV"]),
+    ("# A\n```\n# comment\n- x:\n```\nExport to CSV", "Export to CSV",
+     ["A > - x: ``` Export to CSV"]),
+    ("# A\n```\n# comment\n```\n\nExport to CSV", "Export to CSV", ["A > Export to CSV"]),
+    ("# In\nExport to CSV.\n# Out\nExport to CSV.", "Export to CSV",
+     ["In > Export to CSV.", "Out > Export to CSV."]),
+    ("a" * 200 + ":\n- Export to CSV", "Export to CSV", ["…" + "a" * 149 + ": > - Export to CSV"]),
+])
+def test_quote_context_shows_what_is_above(text, quote, expected):
+    assert workspace.quote_context(text, quote) == expected
+
+
+def test_request_shows_the_heading_of_a_quote(project):
+    write(project, BRIEF, "## Out of scope\n\n- Export to CSV\n")
+    extra = f'\n## Extra\n\n- [REQ-090] Reports export to CSV\n  - source: {BRIEF} "Export to CSV"\n'
+    write(project, PRD, doc("product_requirement.md", "REQ", extra))
+    out = cli(project, "request", PRD).stdout
+    assert f"    {BRIEF}: Out of scope > - Export to CSV\n" in out, out
+
+
+def test_request_shows_the_source_sentence_of_a_quote(project):
+    write(project, BRIEF, "We must never\nexport to CSV.")
+    extra = f'\n## Extra\n\n- [REQ-090] Reports export to CSV\n  - source: {BRIEF} "export to CSV"\n'
+    write(project, PRD, doc("product_requirement.md", "REQ", extra))
+    p = cli(project, "request", PRD)
+    assert p.returncode == 0, p.stdout
+    assert (f"  Check the source: [REQ-090] Reports export to CSV\n    {BRIEF}: We must never export to CSV.\n"
+            in p.stdout), p.stdout
+
+
+def test_request_limits_quoted_places_and_skips_user_sources(project):
+    write(project, BRIEF, " ".join(f"Case {i} may export to CSV." for i in range(5)))
+    extra = (f'\n## Extra\n\n- [REQ-090] X\n  - source: {BRIEF} "export to CSV"\n'
+             '- [REQ-091] Y\n  - source: user "export to CSV"\n')
+    write(project, PRD, doc("product_requirement.md", "REQ", extra))
+    out = cli(project, "request", PRD).stdout
+    assert out.count("Check the source") == 1 and out.count(f"    {BRIEF}: ") == 3, out
+    assert "    and 2 more places\n" in out, out
+
+
 def test_model_findings_cannot_be_a_source(opened):
     out = "stages/20_build/21_research/outputs/f.md"
     write(opened, out, "Users definitely want dark mode")
@@ -232,6 +315,45 @@ def test_security_level_requires_documents(project):
 def test_same_input_same_result(project):
     a, b = cli(project, "contracts"), cli(project, "contracts")
     assert a.stdout == b.stdout and a.returncode == b.returncode
+
+
+STAGE_CONTRACTS = [*workspace.FIRST_CONTEXTS, *workspace.STAGE_CONTEXTS]
+
+
+@pytest.mark.parametrize("rel", STAGE_CONTRACTS)
+def test_generated_contract_has_check_and_do_not_load(opened, rel):
+    sections = workspace.split_sections((opened / rel).read_text(encoding="utf-8"))
+    assert sections["Do not load"].strip() and sections["Check"].strip()
+
+
+def test_empty_check_section_fails(opened):
+    rel = LAB + "context.md"
+    text = (opened / rel).read_text(encoding="utf-8")
+    write(opened, rel, text.split("## Check")[0] + "## Check\n\n")
+    p = cli(opened, "request", rel)
+    assert p.returncode != 0 and "missing or empty section: Check" in p.stdout, p.stdout
+
+
+def test_missing_check_section_only_warns(opened):
+    rel = LAB + "context.md"
+    assert "warning" not in cli(opened, "contracts").stdout
+    text = (opened / rel).read_text(encoding="utf-8")
+    write(opened, rel, text.split("## Do not load")[0])
+    assert "            warning: no Check section" in cli(opened, "contracts").stdout
+    assert request(opened, rel).returncode == 0
+    say(opened, "approve")
+    p = cli(opened, "contracts")
+    assert p.returncode == 0 and "warning: no Check section" in p.stdout, p.stdout
+
+
+def test_init_keeps_the_decision_history_out_of_context(project):
+    assert (project / "stages/10_context/decisions.md").read_text(encoding="utf-8").startswith("# Decisions")
+    assert "stages/10_context/decisions.md" in (project / "context.md").read_text(encoding="utf-8")
+
+
+def test_init_creates_the_plan_template(project):
+    template = project / "stages/10_context/plans/_template.md"
+    assert template.read_text(encoding="utf-8").startswith("# {feature}: {goal in one line}")
 
 
 # --- approval ---------------------------------------------------------------
@@ -300,6 +422,89 @@ def test_approval_works_when_session_started_elsewhere(project, env):
          tool_response={"stdout": p.stdout})
     say(project, "approve", cwd=env)
     assert len(approvals(project)["approvals"]) == 1
+
+
+# --- showing only what changed since the last approval ---------------------------
+
+def test_statement_marks():
+    one = "- [REQ-001] One\n  - source: user\n  - detail\n"
+    two = "- [REQ-002] Two\n  - source: user\n"
+    base = workspace.statement_marks("## A\n\n" + one + two + "## B\n")
+    assert base["REQ-001"]["text"] == "One" and base["REQ-001"]["section"] == "A"
+    same = ["## A\n" + two + one, "## A\r\n\r\n" + one.replace("\n", "  \r\n\r\n") + two]
+    for text in same:
+        assert workspace.statement_marks(text) == base
+    for old, new in (("source: user\n  - detail", 'source: user "said"\n  - detail'), ("detail", "another detail")):
+        marks = workspace.statement_marks("## A\n" + one.replace(old, new) + two)
+        assert marks["REQ-001"]["mark"] != base["REQ-001"]["mark"] and marks["REQ-002"] == base["REQ-002"]
+    moved = workspace.statement_marks("## A\n" + two + "## B\n" + one)
+    assert moved["REQ-001"]["mark"] != base["REQ-001"]["mark"] and moved["REQ-002"] == base["REQ-002"]
+
+
+def with_new(text):
+    return text.replace("## Open questions", "- [REQ-050] Brand new\n  - source: user\n\n## Open questions")
+
+
+def revised(text):
+    """Edit 001, give 002 a detail, remove 003, move 004 into the first section and add 050."""
+    sections = list(workspace.SECTIONS["product_requirement.md"])
+    block = {i: f"- [REQ-{i:03}] Statement about {sections[i - 1]}\n  - source: user\n" for i in (1, 2, 3, 4)}
+    text = text.replace(block[3], "- [REQ-050] Brand new\n  - source: user\n").replace(block[4], "- [REQ-051] In its place\n  - source: user\n")
+    text = text.replace(block[1], block[1].replace("Statement about", "New statement about") + block[4])
+    return text.replace(block[2], block[2] + "  - only on weekdays\n")
+
+
+def test_request_lists_only_what_changed(project):
+    first, second, third, fourth = list(workspace.SECTIONS["product_requirement.md"])[:4]
+    assert request(project, PRD).returncode == 0
+    say(project, "approve")
+    write(project, PRD, revised((project / PRD).read_text(encoding="utf-8")))
+    total = len(workspace.statement_marks((project / PRD).read_text(encoding="utf-8")))
+
+    out = cli(project, "request", PRD).stdout
+    assert f"{total} statements. Since the last approval: 2 new, 3 changed, 1 removed, {total - 5} unchanged" in out
+    assert f"Changed: [REQ-001] New statement about {first}\n    was: Statement about {first}\n" in out
+    assert f"Changed: [REQ-002] Statement about {second}\n  Removed:" in out  # no was: or moved from:
+    assert f"[REQ-004] Statement about {fourth}\n    moved from: {fourth}\n" in out
+    assert f"Removed: [REQ-003] Statement about {third}" in out
+    assert "Confirm you said this: [REQ-050] Brand new" in out
+    assert "REQ-005" not in out and "Run request with --full" in out
+
+    full = cli(project, "request", "all", "--full").stdout
+    assert "[REQ-005]" in full and "Since the last approval" not in full
+
+
+def test_request_without_a_current_baseline_lists_everything(project):
+    assert request(project, PRD).returncode == 0
+    say(project, "approve")
+    kept = approvals(project)
+    assert list(kept["statements"]) == [PRD]
+    write(project, PRD, with_new((project / PRD).read_text(encoding="utf-8")))
+
+    for statements in (None, {PRD: {**kept["statements"][PRD], "sha256": "outdated"}}):
+        data = {**approvals(project), "statements": statements}
+        if statements is None:
+            del data["statements"]
+        write(project, APPROVALS, json.dumps(data))
+        out = cli(project, "request", PRD).stdout
+        assert "[REQ-001]" in out and "Since the last approval" not in out
+
+    cli(project, "contracts")  # the document is no longer the approved one
+    assert approvals(project)["statements"][PRD]["sha256"] == "outdated"
+
+
+def test_contracts_fills_in_the_baseline_of_approved_documents(legacy):
+    data = approvals(legacy)
+    del data["statements"]
+    write(legacy, APPROVALS, json.dumps(data))
+    assert cli(legacy, "contracts").returncode == 0
+    filled = approvals(legacy)
+    assert PRD in filled["statements"] and not [d for d in filled["statements"] if d.endswith("context.md")]
+    assert {k: v for k, v in filled.items() if k != "statements"} == {
+        "released": None, "published": [], **data}
+    write(legacy, PRD, with_new((legacy / PRD).read_text(encoding="utf-8")))
+    out = cli(legacy, "request", PRD).stdout
+    assert "1 new, 0 changed, 0 removed" in out and "[REQ-001]" not in out
 
 
 # --- blocking ---------------------------------------------------------------
@@ -590,6 +795,62 @@ def test_status_ignores_template_examples(env, tmp_path):
     out = cli(root, "status").stdout
     assert "Purpose: not agreed yet" in out
     assert "One claim per statement" not in out and "Open question [" not in out
+
+
+def test_status_shows_the_resume_size(project):
+    (project / IDEA / "notes.bin").write_bytes(b"\xff\xfe invalid \x80")
+    p = cli(project, "status")
+    assert p.returncode == 0, p.stderr
+    assert "Resume size: about " in p.stdout and "above" not in p.stdout, p.stdout
+    write(project, "context.md", "x" * 40000)
+    p = cli(project, "status")
+    assert p.returncode == 0, p.stderr
+    assert "above the suggested 8,000. Heaviest: context.md (11,400), " in p.stdout.splitlines()[-1], p.stdout
+
+
+# --- reading the idea without its sources --------------------------------------
+
+def snapshot(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def test_idea_prints_the_documents_without_sources(opened):
+    write(opened, IDEA + "notes.txt", "Loose notes")
+    write(opened, ARC, doc("system_architecture.md", "ARC") + "\n\nLoose prose\n  - status: kept\n")
+    before = snapshot(opened)
+    p = cli(opened, "idea")
+    assert p.returncode == 0, p.stdout + p.stderr
+    out = p.stdout
+    assert "## Purpose\n- [REQ-001] Statement about Purpose\n\n## " in out and "source:" not in out
+    assert f"=== {PRD} (approved)" in out and f"=== {ARC} (NOT approved)" in out
+    assert out.index(PRD) < out.index(ARC) and "Loose prose\n  - status: kept" in out
+    assert f"Also in stages/00_idea/: {IDEA}notes.txt" in out and "context.md" not in out
+    assert out.rstrip().endswith("check where a statement came from.")
+    assert snapshot(opened) == before
+
+
+def test_idea_prints_only_the_named_document(project):
+    p = cli(project, "idea", "system_architecture")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert f"=== {ARC} (NOT approved)" in p.stdout and PRD not in p.stdout
+    p = cli(project, "idea", "nothing")
+    assert p.returncode == 1 and "nothing is not a document" in p.stdout
+
+
+def test_idea_leaves_out_template_comments(env, tmp_path):
+    root = tmp_path / "fresh"
+    assert cli(tmp_path, "init", str(root), "--name", "Fresh").returncode == 0
+    out = cli(root, "idea").stdout
+    assert "## Purpose" in out and "<!--" not in out and "-->" not in out and "One claim per statement" not in out
+
+
+def test_idea_shrinks_the_resume_size(project):
+    new = workspace.resume_size(project, "")[0]
+    agents = project / "AGENTS.md"
+    text = agents.read_text(encoding="utf-8")
+    assert "workspace.py idea" in text
+    write(project, "AGENTS.md", text.replace("run `python workspace.py idea`", "every document in `stages/00_idea/`"))
+    assert new < workspace.resume_size(project, "")[0]
 
 
 # --- projects created before the rename ----------------------------------------

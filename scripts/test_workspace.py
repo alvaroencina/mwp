@@ -1302,6 +1302,48 @@ def test_guard_tells_reading_scripts_from_writing_ones(opened, command, blocked)
     assert (decision(opened, "Bash", command=command) == "deny") is blocked
 
 
+@pytest.mark.parametrize("command, blocked", [
+    ("cat > notes.md <<'EOF'\nRun python workspace.py approve in a terminal\nEOF", False),
+    ("cat > notes.md <<'EOF'\nhello\nEOF\npython workspace.py approve", True),
+    ("cat > notes.md <<'EOF'\npython workspace.py approve\nEOF\nbash notes.md", True),
+    ("cat > run.sh <<'EOF'\npython workspace.py approve\nEOF", True),
+])
+def test_guard_ignores_approve_in_a_saved_document(opened, command, blocked):
+    assert (decision(opened, "Bash", command=command) == "deny") is blocked
+
+
+READS = f"import json\nd = json.load(open('{APPROVALS}', encoding='utf-8'))\n"
+
+
+@pytest.mark.parametrize("command, blocked", [
+    (f"python - <<'P'\n{READS}open('found.txt', 'w').write(str(len(d)))\nP", False),
+    (f"python - <<'P'\n{READS}with open('found.json', 'w') as f:\n    json.dump(d, f)\nP", False),
+    (f"python - <<'P'\nfrom pathlib import Path\n{READS}Path('found.txt').write_text(str(d))\nP", False),
+    (f"python - <<'P'\n{READS}open('{APPROVALS}', 'w').write('x')\nP", True),
+    (f"python - <<'P'\n{READS}p = 'found.txt'\nopen(p, 'w').write('x')\nP", True),
+    (f"python - <<'P'\nimport os\n{READS}os.remove('found.txt')\nP", True),
+    (f"python - <<'P' > stages/30_output/a\n{READS}open('found.txt', 'w').write('x')\nP", True),
+    (f"python - <<P\n{READS}open('found.txt', 'w').write('x')\nP", True),
+    (f"python - <<'P'\n{READS}open('found.txt', 'w').write('x'\nP", True),
+])
+def test_guard_allows_a_script_only_when_every_target_is_known(opened, command, blocked):
+    assert (decision(opened, "Bash", command=command) == "deny") is blocked
+
+
+FULL_PATH = "C:/Python314/python.exe - <<'P'\n"
+
+
+@pytest.mark.parametrize("command, blocked", [
+    ("python -c \"import os; os.remove('stages/30_output/a')\"", True),
+    (f"{FULL_PATH}{READS}open('found.txt', 'w').write(str(len(d)))\nP", False),
+    (f"\"C:/Python314/python.exe\" -I - <<'P'\n{READS}open('found.txt', 'w').write(str(len(d)))\nP", False),
+    (f"{FULL_PATH}{READS}open('{APPROVALS}', 'w').write('x')\nP", True),
+    ("python -c \"print('rm stages/30_output/a')\" | sh", True),
+])
+def test_guard_reads_full_interpreter_paths_and_distrusts_pipes(opened, command, blocked):
+    assert (decision(opened, "Bash", command=command) == "deny") is blocked
+
+
 def test_approval_survives_visiting_another_project(two, env):
     proj, beta = two
     ask(env, proj, PRD)
@@ -1359,3 +1401,342 @@ def test_two_previews_need_a_name(two, env, text, chosen):
 
 def test_scheduled_publish_reply_with_a_name_is_blocked(opened):
     assert decision(opened, "CronCreate", prompt="publicar proj", cron="* * * * *") == "deny"
+
+
+# --- decision log ------------------------------------------------------------------
+
+DECISIONS = "stages/10_context/decisions.md"
+
+
+def decide(root, id="DEC-001", by="Sonnet, not asked", why="the main file was too long", affects="REQ-003",
+           extra="", end=""):
+    path = root / DECISIONS
+    write(root, DECISIONS, path.read_text(encoding="utf-8")
+          + f"\n- [{id}] 2026-12-30: batteries go in their own file{end}\n"
+          f"  - by: {by}\n  - why: {why}\n  - rejected: none considered\n  - affects: {affects}\n{extra}")
+
+
+def accepted(root):
+    return json.loads((root / APPROVALS).read_text(encoding="utf-8")).get("decisions", {})
+
+
+def test_decision_without_asking_is_shown_and_accepted(opened):
+    feature(opened)
+    decide(opened)
+    p = validated(opened)
+    assert p.returncode == 0, p.stdout + p.stderr
+    for text in ("PASS  decisions", "Decided without asking you (1):\n  [DEC-001] batteries go in their own file",
+                 "    why: the main file was too long", "and accept these decisions."):
+        assert text in p.stdout
+    assert accepted(opened) == {}
+    say(opened, "approve")
+    assert list(accepted(opened)) == ["DEC-001"]
+    p = validated(opened)
+    assert p.returncode == 0 and "DEC-001" not in p.stdout
+    assert "authorize this tested version for release.\n" in p.stdout
+
+
+@pytest.mark.parametrize("by", ["user", "Sonnet, asked"])
+def test_decision_credited_to_the_user_needs_confirming(opened, by):
+    feature(opened)
+    decide(opened, by=by)
+    p = validated(opened)
+    assert "Confirm you decided this (1):\n  [DEC-001]" in p.stdout, p.stdout
+    assert "Quoted from you" not in p.stdout and "why:" not in p.stdout
+    decide_path = opened / DECISIONS
+    write(opened, DECISIONS, decide_path.read_text(encoding="utf-8") + f'  - source: {BRIEF} "exports must be CSV"\n')
+    p = validated(opened)
+    assert "Quoted from you (1):\n  [DEC-001]" in p.stdout, p.stdout
+    assert "Confirm you decided" not in p.stdout and "Decided without" not in p.stdout
+
+
+@pytest.mark.parametrize("changes", [
+    [{"why": ""}], [{"by": "Sonnet"}], [{"affects": "REQ-999"}], [{"end": "", "extra": "", "id": "DEC-1"}],
+    [{}, {}], [{"by": "user", "extra": f'  - source: {BRIEF} "this sentence is not there"\n'}],
+    [{"by": "user", "extra": "  - source: user\n"}], "bad date",
+])
+def test_bad_decisions_fail_validation(opened, changes):
+    feature(opened)
+    if changes == "bad date":
+        decide(opened)
+        text = (opened / DECISIONS).read_text(encoding="utf-8")
+        write(opened, DECISIONS, text.replace("[DEC-001] 2026-12-30", "[DEC-001] 2026-13-40"))
+    else:
+        for change in changes:
+            decide(opened, **change)
+    p = validated(opened)
+    assert p.returncode != 0 and "FAIL  decisions" in p.stdout, p.stdout + p.stderr
+    assert "PASS  tests" not in p.stdout
+    assert REPORT not in approvals(opened)["pending"]
+
+
+def test_old_decision_lines_are_ignored(opened):
+    feature(opened)
+    path = opened / DECISIONS
+    write(opened, DECISIONS, path.read_text(encoding="utf-8")
+          + "\n- 2026-12-26: something\n  - with a detail\n<!--\n- [DEC-9] an example\n-->\n")
+    p = validated(opened)
+    assert p.returncode == 0 and "PASS  decisions" in p.stdout, p.stdout + p.stderr
+    assert "something" not in p.stdout and "Decided" not in p.stdout
+
+
+def test_changed_decision_is_pending_again(opened):
+    feature(opened)
+    decide(opened)
+    validated(opened)
+    say(opened, "approve")
+    text = (opened / DECISIONS).read_text(encoding="utf-8")
+    write(opened, DECISIONS, text.replace("own file\n", "own file (replaced on 2026-12-31)\n"))
+    assert "DEC-001" not in validated(opened).stdout
+    write(opened, DECISIONS, text.replace("the main file was too long", "tests need it apart"))
+    assert "why: tests need it apart" in validated(opened).stdout
+
+
+def test_decision_marks_ignore_line_endings():
+    text = ("# Decisions\n\n- [DEC-001] 2026-12-30: one  \n  - by: user\n  - why: a long\n    reason\n"
+            "  - rejected: none\n  - affects: none\n")
+    lf, errors = workspace.parse_decisions(text)
+    crlf, _ = workspace.parse_decisions(text.replace("\n", "\r\n"))
+    replaced, _ = workspace.parse_decisions(text.replace("one  \n", "one (replaced on 2026-12-31)\n"))
+    assert not errors and lf[0]["why"] == "a long reason" and lf[0]["line"] == 3 and lf[0]["affects"] == []
+    assert lf[0]["mark"] == crlf[0]["mark"] == replaced[0]["mark"] and len(lf[0]["mark"]) == 16
+    assert replaced[0]["replaced"] and not lf[0]["replaced"]
+
+
+def test_accepted_decision_survives_a_removed_requirement(opened):
+    feature(opened)
+    decide(opened, affects="REQ-003")
+    validated(opened)
+    say(opened, "approve")
+    assert "DEC-001" in accepted(opened)
+    write(opened, PRD, (opened / PRD).read_text(encoding="utf-8").replace("REQ-003", "REQ-030"))
+    assert request(opened, PRD).returncode == 0
+    say(opened, "approve")
+    p = validated(opened)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_report_without_decisions_can_be_approved(opened):
+    feature(opened)
+    validated(opened)
+    report = json.loads((opened / REPORT).read_text(encoding="utf-8"))
+    report.pop("decisions", None)
+    write(opened, REPORT, json.dumps(report))
+    workspace.mark_pending(opened, [REPORT])
+    assert workspace.record(opened, [REPORT], "approve", "s1") == ([REPORT], [])
+
+
+def test_approving_a_document_accepts_no_decisions(opened):
+    decide(opened)
+    write(opened, PRD, (opened / PRD).read_text(encoding="utf-8").replace("about Purpose", "about the purpose"))
+    assert request(opened, PRD).returncode == 0
+    say(opened, "approve")
+    assert approvals(opened)["approvals"][-1]["document"] == PRD and accepted(opened) == {}
+
+
+def test_terminal_approval_shows_decisions(opened, monkeypatch, capsys):
+    feature(opened)
+    decide(opened)
+    validated(opened)
+    seen = []
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda question: seen.append(capsys.readouterr().out) or "y")
+    workspace.cmd_approve(opened, None)
+    assert "Decided without asking you (1):" in seen[0]
+    assert "DEC-001" in accepted(opened)
+
+
+def test_status_counts_pending_decisions(opened):
+    assert "Decisions" not in cli(opened, "status").stdout
+    decide(opened)
+    out = cli(opened, "status").stdout
+    assert "Decisions waiting for the user: 1\n" in out and "with errors" not in out
+    decide(opened, id="DEC-002", why="")
+    out = cli(opened, "status").stdout
+    assert "Decisions waiting for the user: 2\n" in out
+    assert "Decisions with errors: 1; run validate to see them" in out
+
+
+def test_unreadable_decisions_file_is_an_error_not_a_crash(opened):
+    (opened / DECISIONS).write_bytes(b"\xff\xfe\x00")
+    p = cli(opened, "status")
+    assert p.returncode == 0 and "Decisions with errors: 1" in p.stdout, p.stdout + p.stderr
+    (opened / DECISIONS).unlink()
+    p = cli(opened, "status")
+    assert p.returncode == 0 and "Decisions" not in p.stdout, p.stdout + p.stderr
+
+
+def test_templates_teach_decisions(project):
+    log = (project / DECISIONS).read_text(encoding="utf-8")
+    assert workspace.parse_decisions(log) == ([], [])
+    assert "not asked" in log and "rejected" in log
+    plan = (project / "stages/10_context/plans/_template.md").read_text(encoding="utf-8")
+    assert any(line.startswith("Covers:") for line in plan.splitlines())
+    assert "## Decided while building" in plan.splitlines()
+    assert "not asked" in (project / "AGENTS.md").read_text(encoding="utf-8")
+
+
+# --- impact ------------------------------------------------------------------
+
+PLANS = "stages/10_context/plans/"
+RULES = "stages/20_build/23_validation/2_tests/validation_rules.md"
+
+
+def append(root, rel, text):
+    path = root / rel
+    write(root, rel, (path.read_text(encoding="utf-8") if path.is_file() else "") + text)
+
+
+def cite(root):
+    append(root, ARC, "\n- [ARC-090] Storage follows REQ-003\n  - source: user\n")
+    decide(root, affects="REQ-003")
+    append(root, DECISIONS, "\n- 2026-12-29: kept REQ-003 as it was (replaced on 2026-12-30)\n")
+    write(root, PLANS + "a.md", "# a\n\nCovers: REQ-001, REQ-003\n")
+    write(root, PLANS + "b.md", "# b\n\nThis Covers: REQ-003 only in passing.\n")
+    append(root, "stages/10_context/session_log.md", "\nDid REQ-003, then REQ-003 again.\n")
+    write(root, BRIEF, (root / BRIEF).read_text(encoding="utf-8") + "\nAbout REQ-003.\n")
+
+
+def groups(out):
+    """{group heading: [its lines]} of an impact report."""
+    found, current = {}, None
+    for line in out.splitlines():
+        if line.startswith("    "):
+            found[current].append(line.strip())
+        elif line.startswith("  "):
+            current = line.strip()
+            found[current] = []
+    return found
+
+
+def test_impact_groups_what_cites_an_id(opened):
+    cite(opened)
+    append(opened, RULES, "- [RUL-002] Checks REQ-003\n  - source: user\n")
+    write(opened, "stages/20_build/21_research/r.md", "REQ-003")
+    write(opened, LAB + "f/_notes/n.md", "REQ-003")
+    append(opened, "context.md", "\nREQ-003 <!-- hidden -->\n")
+    write(opened, "stages/10_context/todo.md", "<!-- REQ-003 -->\n")
+    p = cli(opened, "impact", "REQ-003")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.stdout.startswith("[REQ-003] ")
+    found = groups(p.stdout)
+    assert list(found) == [f"Defined in: {PRD}", "Statements that cite it:", "Decisions:", "Plans that cover it:",
+                           "Plans that mention it:", "Research and original messages:", "Other notes:",
+                           "Session log: 2 mentions"]
+    assert found["Statements that cite it:"] == ["[ARC-090] Storage follows REQ-003", "[RUL-002] Checks REQ-003"]
+    assert found["Decisions:"] == ["[DEC-001] batteries go in their own file",
+                                   "2026-12-29: kept REQ-003 as it was (replaced on 2026-12-30)"]
+    assert found["Plans that cover it:"] == [PLANS + "a.md"]
+    assert found["Plans that mention it:"] == [PLANS + "b.md"]
+    assert found["Research and original messages:"] == [BRIEF, "stages/20_build/21_research/r.md"]
+    assert found["Other notes:"] == ["context.md", LAB + "f/_notes/n.md"]
+    assert p.stdout.endswith('Not checked: code, and ranges such as "REQ-001 to REQ-004". '
+                             "1 plan has no Covers line, so it may be missing here.\n")
+
+
+def test_impact_matches_the_exact_id(opened):
+    cite(opened)
+    before = cli(opened, "impact", "REQ-003").stdout
+    assert "[ARC-090]" in before
+    write(opened, "stages/10_context/todo.md", "REQ-0031 and XREQ-003")
+    append(opened, "stages/10_context/session_log.md", "\nREQ-0031 XREQ-003\n")
+    assert cli(opened, "impact", "REQ-003").stdout == before
+
+
+def test_impact_accepts_lower_case(opened):
+    cite(opened)
+    upper, lower = cli(opened, "impact", "REQ-003"), cli(opened, "impact", "req-003")
+    assert upper.returncode == 0 == lower.returncode and lower.stdout == upper.stdout
+
+
+def test_impact_of_an_undefined_id(opened):
+    write(opened, "stages/10_context/todo.md", "REQ-099 someday")
+    p = cli(opened, "impact", "REQ-099")
+    assert p.returncode == 0 and p.stdout.startswith("[REQ-099] not defined\n"), p.stdout + p.stderr
+    assert "Defined in" not in p.stdout
+    p = cli(opened, "impact", "REQ-098")
+    assert p.returncode == 1 and "[REQ-098] not defined" in p.stdout, p.stdout + p.stderr
+
+
+def test_impact_rejects_what_is_not_an_id(opened):
+    for name in ("REQ", "REQ-3", "REQ-003x", "widgets"):
+        p = cli(opened, "impact", name)
+        assert p.returncode == 1 and p.stdout.startswith("Error: "), p.stdout + p.stderr
+
+
+def test_impact_of_a_decision_or_a_rule(opened):
+    decide(opened, affects="REQ-003", end=" (replaced on 2026-12-31)")
+    decide(opened, id="DEC-002", why="it replaces DEC-001", affects="RUL-001")
+    p = cli(opened, "impact", "DEC-001")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.stdout.startswith("[DEC-001] batteries go in their own file (replaced on 2026-12-31)\n")
+    assert groups(p.stdout) == {f"Defined in: {DECISIONS}": [],
+                                "Decisions:": ["[DEC-002] batteries go in their own file"]}
+    p = cli(opened, "impact", "RUL-001")
+    assert p.stdout.startswith("[RUL-001] App value is one\n"), p.stdout + p.stderr
+    assert groups(p.stdout) == {f"Defined in: {RULES}": [],
+                                "Decisions:": ["[DEC-002] batteries go in their own file"]}
+
+
+def test_impact_cuts_long_text_and_counts_plans(opened):
+    append(opened, ARC, f"\n- [ARC-090] {'x' * 200} REQ-003\n  - source: user\n")
+    for name in ("b", "c"):
+        write(opened, PLANS + f"{name}.md", "<!--\nCovers: REQ-003\n-->\n")
+    out = cli(opened, "impact", "REQ-003").stdout
+    assert f"    [ARC-090] {'x' * 160}...\n" in out
+    assert "2 plans have no Covers line, so they may be missing here." in out
+    for name in ("b", "c"):
+        (opened / PLANS / f"{name}.md").unlink()
+    assert "no Covers line" not in cli(opened, "impact", "REQ-003").stdout
+
+
+def test_impact_skips_installed_packages(opened):
+    write(opened, LAB + "f/node_modules/x/README.md", "REQ-003")
+    out = cli(opened, "impact", "REQ-003").stdout
+    assert "Defined in" in out and "node_modules" not in out
+
+
+def test_impact_reads_files_that_are_not_utf8(opened):
+    (opened / "stages/10_context/todo.md").write_bytes("café REQ-003".encode("cp1252"))
+    (opened / DECISIONS).write_bytes(b"\xff\xfe\x00")
+    p = cli(opened, "impact", "REQ-003")
+    assert p.returncode == 0 and "stages/10_context/todo.md" in p.stdout, p.stdout + p.stderr
+
+
+def test_impact_changes_nothing(opened):
+    cite(opened)
+
+    def snapshot():
+        return {p: p.read_bytes() for p in opened.rglob("*") if p.is_file()}
+
+    before = snapshot()
+    assert cli(opened, "impact", "REQ-003").returncode == 0
+    assert snapshot() == before
+
+
+def test_impact_keeps_the_replacement_of_a_long_old_line(opened):
+    append(opened, DECISIONS, f"\n- 2026-12-27: REQ-003 {'x' * 200} (replaced on 2026-12-28 by a new (shorter) version)\n")
+    line = groups(cli(opened, "impact", "REQ-003").stdout)["Decisions:"][0]
+    assert line.startswith("2026-12-27: REQ-003 x") and line.endswith("x... (replaced on 2026-12-28 by a new (shorter) version)")
+
+
+# --- any tool and model ----------------------------------------------------------
+
+def test_messages_offer_the_terminal(released):
+    terminal = 'Without the Claude Code hooks, the user runs "python workspace.py approve" in their own terminal.'
+    assert terminal not in cli(released, "status").stdout
+    write(released, ARC, (released / ARC).read_text(encoding="utf-8").replace("Statement about", "Note on", 1))
+    outputs = [request(released, ARC).stdout]
+    status = cli(released, "status").stdout.splitlines()
+    waiting = [line.startswith("Waiting for the user's reply") for line in status].index(True)
+    assert status[waiting + 1] == terminal
+    say(released, "approve")
+    write(released, LAB + "g/app.py", "x = 1  # v2\n")
+    outputs += [validated(released, "g").stdout, publish(released).stdout]
+    for out in outputs + ["\n".join(status)]:
+        assert terminal in out and "workspace.py approve" in out, out
+    agents = (released / "AGENTS.md").read_text(encoding="utf-8")
+    assert "Models:" in agents and "Never run `approve` yourself" in agents
+    named = [line for line in agents.splitlines() if "Opus" in line or "Sonnet" in line]
+    assert len(named) == 1 and named[0].startswith("Models:"), named

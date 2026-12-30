@@ -3,10 +3,10 @@ name: workspace
 description: Creates and runs a project workspace whose folders hold the shared context, so any model or session can resume with the same direction. Builds the project idea with the user first, then research, lab, validation and output, with contracts only the user can approve, and publishes approved versions to a separate repository. Use when the user invokes /workspace <project-name> [description], asks to scaffold or set up a new project with context, "arma el workspace para X", or asks to add a module, approve a contract, validate, promote, publish, share or resume in a folder containing workspace.json.
 argument-hint: "<project-name> [description]"
 license: MIT
-compatibility: Needs Python 3, and Git Bash on Windows. The approval and guard hooks are written for Claude Code.
+compatibility: Needs Python 3, and Git Bash on Windows. The hooks, chat approval, bgIsolation and CLAUDE.md are for Claude Code only; elsewhere the protections are written rules. No other tool has been tested.
 metadata:
   author: alvaroencina
-  version: "2.8.0"
+  version: "2.8.1"
   repository: https://github.com/alvaroencina/workspace
   based-on: "Van Clief and McDermott, Interpretable Context Methodology (arXiv:2603.16021)"
 ---
@@ -32,9 +32,10 @@ The script is `scripts/workspace.py` in this skill, and each project gets its ow
 | `contracts` | Checks every contract and writes `contract_report.json` |
 | `request <document...>` or `request all` | Checks documents and marks them as awaiting approval. Lists what changed since the last approval; `--full` lists every statement |
 | `unlock` | Creates research, lab, validation and output once the idea is approved |
-| `validate <feature>` | Checks contracts, then policy, data and tests |
+| `validate <feature>` | Checks contracts and decisions, then policy, data and tests |
 | `promote <feature>` | Archives the current output and installs the tested version |
 | `publish <version>` | Previews the output, then uploads it to its own repository once the user confirms |
+| `impact <ID>` | Lists what cites a requirement or decision, before changing it. Only reads |
 | `approve` | Yes/no prompt for the user in their own terminal. Never run it yourself |
 
 Commands find the project from the current folder. Use `--project <dir>` before the command to run from elsewhere.
@@ -43,8 +44,8 @@ Commands find the project from the current folder. Use `--project <dir>` before 
 
 ```
 <project>/
-├── .claude/settings.json     keeps background sessions in this folder
-├── AGENTS.md, CLAUDE.md      identity and how to resume (CLAUDE.md imports AGENTS.md)
+├── .claude/settings.json     Claude Code only: keeps background sessions in this folder
+├── AGENTS.md, CLAUDE.md      identity and how to resume (Claude Code only: CLAUDE.md imports AGENTS.md)
 ├── context.md                current phase, live decisions, next steps
 ├── workspace.json            tests, security level, triggers, publish destination
 ├── workspace.py              the checker
@@ -66,12 +67,12 @@ Every project has all of these stages. What scales is the content: a small proje
 ## Creating a project
 
 1. **Name and place.** Get the name, and a one-line description if it's missing. Projects live side by side in one parent folder, such as `workspaces/<project>`. The parent is a plain folder, not a repository: branches and staged changes belong to a whole repository, so projects sharing one would mix. Confirm the target folder. `init` refuses to overwrite existing files.
-2. **Run `init`.** Save any brief, notes or messages the user supplies in `stages/10_context/raw_inputs/`, word for word, so contracts can quote them.
+2. **Run `init`.** Save any brief, notes or messages the user supplies in `stages/10_context/raw_inputs/`, word for word, so contracts can quote them. Ask which models plan and build (see "Who does what"), and write them on the `Models:` line of `AGENTS.md`.
 3. **Prepare the folder sessions are opened from.** If the user opens Claude Code in a parent folder, that folder needs the two additions below. Check whether it has them; if not, show them to the user and add them once they agree.
 4. **Build the idea with the user.** See below. This is the most important step.
 5. **Run `unlock`** once every document is approved. Complete `validation_rules.md` with the user, then request approval of the new stage contracts.
 
-### The folder sessions are opened from
+### The folder sessions are opened from (Claude Code only)
 
 Claude Code reads `worktree.bgIsolation` from the folder where the session was opened, so the project's own setting doesn't apply to a session opened above it. Merge both additions into what is already there, and never add them to the user's home folder.
 
@@ -120,13 +121,15 @@ Every statement in these documents needs an ID and a source:
 
 ## Approvals
 
+Approving in the chat works only in Claude Code, where a hook records the user's reply. Elsewhere there are no hooks: the user runs `python workspace.py approve` in their own terminal, every protection is only a written rule, and no other tool has been tested.
+
 1. Show the user the document, or, if it was approved before, what changed in it. Point out the `source: user` items and deferred questions.
 2. Run `request <document>`. For a document approved before, it lists only what is new, changed or removed since then: tell the user how many statements are unchanged, and add `--full` when they want everything. Show the user its "Check the source" lines, pointing out any sentence that says something different from its statement (such as a negation left out of the quote, or an item listed as out of scope), and ask the user to reply **`approve`** (`aprobado` and `approuvé` also work). When several are waiting, that approves everything requested in this session; `approve <document>` and `approve all` also work. If several projects are waiting in the same session, nothing is approved until the user names one: `approve <project folder>`, or `publicar <project folder>` for a publication.
 3. A hook records the approval from the user's own message. Check the confirmation before continuing.
 
 Only an explicit reply counts. If the user says "looks good" or "approve, but change X", nothing is recorded: make the change if there is one, request again, and ask for a clear answer. Never write to `approvals.json`, and never describe something as approved or closed before the script confirms it.
 
-Outside Claude Code there is no hook, so the user runs `python workspace.py approve` in a terminal.
+A passing `validate` also lists the decisions the user has not accepted yet, and their `approve` accepts them with the version. Show the user every one. If they want one changed, nothing is approved: change it and validate again.
 
 Any edit voids a document's approval. Say so when you propose one.
 
@@ -134,13 +137,13 @@ After updating the script of an older project, run `contracts` once: it records 
 
 ## Who does what
 
-**Opus plans and reviews, Sonnet builds.** This applies to every chunk of work:
+**The planner defines and reviews; the builder builds.** The user picks the models, and one can do both. Suggest the strongest to plan and review and a cheaper one to build (in Claude Code, for example, Opus and Sonnet). This applies to every chunk of work:
 
-1. **Opus defines it.** Research what it needs, settle the open decisions with the user, and write a brief as a copy of `stages/10_context/plans/_template.md` (projects without it: copy the skill's `templates/plan.md`), saved as `stages/10_context/plans/<feature>.md`. It holds the goal, the exact files to read, what not to load, the files to change, the expected behavior, what is out of scope, and the checks that prove it is done.
-2. **Sonnet builds it.** Start a new subagent with `model: "sonnet"` for each chunk, and give it only that brief. If the brief leaves something open, it stops and asks instead of deciding.
-3. **Opus reviews it.** Read the changes against the brief and run the checks yourself; the builder's report is not proof. Send corrections back to Sonnet. Only then request the user's approval.
+1. **The planner defines it.** Research what it needs, settle the open decisions with the user, and write a brief as a copy of `stages/10_context/plans/_template.md` (projects without it: copy the skill's `templates/plan.md`), saved as `stages/10_context/plans/<feature>.md`. It holds the goal, the IDs it covers, the exact files to read, what not to load, the files to change, the expected behavior, what is out of scope, and the checks that prove it is done.
+2. **The builder builds it.** Start a new subagent on the builder's model for each chunk (in Claude Code, its `model` setting), and give it only that brief. Without subagents, the builder is a new conversation that receives only the plan. If something would change the scope or contradicts `00_idea/`, it stops and asks. It declares its other choices under "Decided while building" in the plan.
+3. **The planner reviews it.** Read the changes against the brief and run the checks yourself; the builder's report is not proof. Send corrections back to the builder. Compare the real changes with the plan, add the decisions it did not declare, and write the entries in `decisions.md` before `validate`. Only then request the user's approval.
 
-If the brief can't be made complete, the chunk is too big or needs more research: split it or go back to step 1. If the session itself runs on Sonnet, tell the user before planning or reviewing. In other tools, use the strongest model to plan and review and a cheaper one to build.
+If the brief can't be made complete, the chunk is too big or needs more research: split it or go back to step 1. If the session itself runs on the builder's model and the planner is another, tell the user before planning or reviewing.
 
 ## Research, lab, validation, output
 
@@ -158,6 +161,12 @@ If validation fails, fix the cause in the lab and validate again. Never weaken a
 
 JSON Schema support is limited to `type`, `properties`, `required`, `additionalProperties`, `items`, `enum`, `const`, `pattern`, `minLength`, `maxLength`, `minimum`, `maximum`, `minItems` and `maxItems`, plus `$schema`, `$id`, `title` and `description`. Any other keyword fails.
 
+## Spending less, showing first
+
+- Take screenshots at the smallest size that still lets you judge the result.
+- From test runs, keep only the summary and the failures.
+- Before building something visual, show the user an image or sketch and wait for their answer.
+
 ## Publishing
 
 The workspace and the published product live in **two repositories**. The workspace holds research, drafts, old versions and the user's own words, so its repository is private. Another repository receives only released versions of `30_output/`, with its own history.
@@ -168,14 +177,16 @@ The workspace and the published product live in **two repositories**. The worksp
 - **README and license:** they go through the lab and approval like any other file. Suggest both before the first publication. The README is for people who have never seen the workspace.
 
 1. `publish v1.0` uploads nothing. It shows the destination, the author and every file added, changed or removed. Show all of that to the user.
-2. The user replies **`publicar`**, `publish` or `publier`. `approve` never publishes.
+2. The user replies **`publicar`**, `publish` or `publier`; an `approve` reply never publishes. Without the hooks, their terminal `approve` asks about the publication.
 3. Run the same command again. It uploads one commit and a tag. If anything changed since the preview, it shows a new preview instead.
 
 Publish only when the user asks: approving or promoting a version is not a request to publish it. Never push to the public repository by hand. A published version can be copied by others at once, so deleting it later doesn't make it private.
 
 ## Keeping the idea current
 
-The idea changes as the project does. When the user sets or changes scope, architecture, terms, standards or security, even in passing, name the document that should hold it and propose the edit. Hooks remind you, but don't wait for them. If a reminder doesn't apply, say why in one sentence.
+The idea changes as the project does. When the user sets or changes scope, architecture, terms, standards or security, even in passing, name the document that should hold it and propose the edit. In Claude Code, hooks remind you, but don't wait for them. If a reminder doesn't apply, say why in one sentence.
+
+Before proposing a change to an existing statement, run `impact <ID>` and tell the user what it found.
 
 After `00_idea/` changes, lab work can continue, but validation and promotion wait for the new approval.
 
@@ -183,10 +194,10 @@ After `00_idea/` changes, lab work can continue, but validation and promotion wa
 
 - **Start:** follow "Resume here" in the project's `AGENTS.md`. State the direction and next step before you work.
 - **One step, one conversation:** when a feature or plan step is done, finish the log and next steps, then ask the user to start a fresh conversation. A long conversation is re-read on every call; the folders already hold what the next one needs. Subagents that build get one task each, not a whole step.
-- **Opus plans and reviews, Sonnet builds:** see "Who does what" above.
-- **One folder, one session:** never work in a second copy of the project (a git worktree or a clone) without asking the user, because context written there doesn't reach the main folder. `init` sets `worktree.bgIsolation` to `none` so background sessions stay in it. That also means two sessions at once can overwrite each other, so run one at a time.
+- **Planner and builder:** see "Who does what" above.
+- **One folder, one session:** never work in a second copy of the project (a git worktree or a clone) without asking the user, because context written there doesn't reach the main folder. In Claude Code, `init` sets `worktree.bgIsolation` to `none` so background sessions stay in it. That also means two sessions at once can overwrite each other, so run one at a time.
 - **Open-ended searches:** stop after about 10 minutes, say what wasn't found, and ask the user how to continue.
-- **When a decision is made:** add a dated line at the top of `stages/10_context/decisions.md` that points to the document with the detail. If it replaces an earlier one, mark that line "(replaced on YYYY-MM-DD)" instead of deleting it. Put it in `context.md` too only while it affects the current step and no other document holds it.
+- **When a decision is made:** if it changes scope, design or behavior, or is costly to undo, add it at the top of `stages/10_context/decisions.md`; leave out names and small details. Follow the format in that file (older projects: in the skill's `templates/context/decisions.md`). Never credit the user with a decision they did not make, and quote their message when it is saved in `raw_inputs/`. If it replaces an earlier one, mark that one "(replaced on YYYY-MM-DD)" instead of deleting it. Put it in `context.md` too only while it affects the current step and no other document holds it.
 - **Projects with their decision history in `context.md`:** offer to move it. Once the user agrees, move every line to `decisions.md` word for word, mark the replaced ones, update the project's `AGENTS.md` rule, and check that no line was lost.
 - **End:** add an entry at the top of `session_log.md` as `## YYYY-MM-DD: title`, with what was done, what failed, what was decided and what's next. Update the phase and next steps in `context.md`, and remove what is done: it holds only what is current.
 - **Cold start test:** to check that a model with no memory can resume from the files alone, follow `references/cold-start.md`. Use it after adopting or migrating a project, or when a session resumed badly.
@@ -194,4 +205,4 @@ After `00_idea/` changes, lab work can continue, but validation and promotion wa
 
 ## What the checks can't do
 
-Tell the user when it matters: the script proves a quote exists, not that it supports the statement. `request` shows the sentence with its headings and list introduction, but meaning can also depend on text further away. Stage contracts are checked for format and approval, not for sources. The secret search before publishing knows only common key formats, and the script can't see whether a repository is public. The approval log protects against model mistakes, not deliberate forgery. The hooks match shell commands by text, so they can miss an unusual one.
+Tell the user when it matters: the script proves a quote exists, not that it supports the statement. `request` shows the sentence with its headings and list introduction, but meaning can also depend on text further away. Stage contracts are checked for format and approval, not for sources. For decisions it checks that the fields exist, not that a reason is true or who really decided, and a model may fail to declare one. The secret search before publishing knows only common key formats, and the script can't see whether a repository is public. The approval log protects against model mistakes, not deliberate forgery. The hooks match shell commands by text, so they can miss an unusual one.

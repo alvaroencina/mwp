@@ -7,6 +7,7 @@ Usage: workspace.py [--project DIR] COMMAND
   status                   print the resume brief
   idea [DOC...]            print the shared understanding without its sources
   contracts                check every contract
+  impact ID                list what cites a requirement or decision, before changing it; only reads
   request DOC... | all     check documents and mark them as awaiting approval
   approve                  yes/no prompt for the user, in a terminal
   unlock                   create the remaining stages once the idea is approved
@@ -45,6 +46,7 @@ APPROVALS = CONTRACTS + "/approvals.json"
 CONTRACT_REPORT = CONTRACTS + "/contract_report.json"
 VALIDATION_REPORT = TESTS + "/validation_report.json"
 PUBLISH_REPORT = CONTRACTS + "/publish_report.json"
+DECISIONS = CONTEXT + "/decisions.md"
 PRD = IDEA + "/product_requirement.md"
 ARC = IDEA + "/system_architecture.md"
 
@@ -87,6 +89,7 @@ FIRST_LOG_REMINDER = 3  # unlogged edits before the first reminder, so tiny fixe
 LOG_REMINDER_EDITS = 15  # after the first reminder, wait for this many more edits
 RESUME_LIMIT = 8000  # suggested ceiling, in tokens, for what "Resume here" reads
 CHARS_PER_TOKEN = 3.5  # a rough estimate; Spanish and French use more tokens than English
+TERMINAL = 'Without the Claude Code hooks, the user runs "python workspace.py approve" in their own terminal.'
 
 STAGE_CONTEXTS = {
     "stages/20_build/context.md": """# Build: contract
@@ -241,7 +244,7 @@ Record each work session and its pending tasks, so the next session can continue
 ## Outputs
 
 - `stages/10_context/session_log.md`: newest entry first
-- `stages/10_context/decisions.md`: every decision, dated
+- `stages/10_context/decisions.md`: recorded decisions, newest first
 - `stages/10_context/todo.md`: pending tasks
 
 ## Do not load
@@ -335,7 +338,7 @@ def load_config(root):
 
 def load_approvals(root):
     data = {"pending": {}, "approvals": [], "gate_opened": None, "released": None, "published": [], "statements": {},
-            "promoted": {}}
+            "promoted": {}, "decisions": {}}
     path = root / APPROVALS
     if path.exists():
         try:
@@ -750,6 +753,118 @@ def unmet(result):
     return [rel for rel, r in result.items() if r["errors"] or not r["approved"]]
 
 
+# --- decisions -----------------------------------------------------------------
+
+DECISION = re.compile(r"- \[(DEC-\d{3,})\] (\d{4}-\d{2}-\d{2}): (\S.*?)( \(replaced on (\d{4}-\d{2}-\d{2})\))?")
+FIELD = re.compile(r"\s+- (by|source|why|rejected|affects):(.*)")
+DECIDER = re.compile(r"user|[^,]*[^,\s], (asked|not asked)")
+GROUPS = (("not_asked", "Decided without asking you"), ("confirm", "Confirm you decided this"),
+          ("quoted", "Quoted from you"))
+
+
+def parse_decisions(text):
+    """Return (entries, errors) for the decision log. Only "- [DEC-..." entries are read."""
+    text = re.sub(r"<!--.*?-->", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    blocks, entries, errors, block, seen = [], [], [], None, set()
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.rstrip()
+        if not line:
+            continue
+        if line[0] in " \t":
+            if block:
+                block.append(line)
+            continue
+        match, block = DECISION.fullmatch(line), None
+        if match:
+            block = [line[:match.start(4)] if match.group(4) else line]
+            blocks.append((number, match, block))
+        elif line.startswith("- [DEC"):
+            errors.append(f"line {number}: not a decision line, use - [DEC-001] YYYY-MM-DD: text")
+    for number, match, lines in blocks:
+        key, date, title, suffix, replaced_on = match.groups()
+        where, fields, last = f"line {number} {key}", {}, None
+        for line in lines[1:]:
+            field = FIELD.fullmatch(line)
+            if field:
+                last = field.group(1)
+                if last in fields:
+                    errors.append(f"{where}: {last} is given twice")
+                fields[last] = field.group(2).strip()
+            elif last:
+                fields[last] = f"{fields[last]} {line.strip()}".strip()
+            else:
+                title += " " + line.strip()
+        for day in filter(None, (date, replaced_on)):
+            try:
+                time.strptime(day, "%Y-%m-%d")
+            except ValueError:
+                errors.append(f"{where}: not a valid date: {day}")
+        if key in seen:
+            errors.append(f"{where}: duplicate ID")
+        seen.add(key)
+        by = DECIDER.fullmatch(fields.get("by", ""))
+        if not by:
+            errors.append(f'{where}: by must be "user", "<model>, asked" or "<model>, not asked"')
+        affects = fields.get("affects", "")
+        ids = [] if affects == "none" else [i for i in re.split(r"[,\s]+", affects) if i]
+        for name, value in (("why", fields.get("why")), ("rejected", fields.get("rejected")),
+                            ("affects", ids or affects == "none")):
+            if not value:
+                errors.append(f"{where}: no {name}")
+        entries.append({
+            "id": key, "date": date, "text": title, "replaced": bool(suffix), "by": fields.get("by"),
+            "asked": by.group(1) == "asked" if by and by.group(1) else None, "source": fields.get("source"),
+            "why": fields.get("why"), "rejected": fields.get("rejected"), "affects": ids, "line": number,
+            "mark": hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:16]})
+    return entries, errors
+
+
+def pending_decisions(root, log):
+    """Entries the user has not accepted as they are now, and every error in the log."""
+    path = root / DECISIONS
+    if not path.is_file():
+        return [], []
+    try:
+        entries, errors = parse_decisions(read(path))
+    except UnicodeDecodeError:
+        return [], ["file is not UTF-8 text"]
+    pending = [d for d in entries if not d["replaced"] and log["decisions"].get(d["id"]) != d["mark"]]
+    known = {d["id"] for d in entries}
+    for rel in [*idea_documents(root), TESTS + "/validation_rules.md"] if pending else []:
+        if (root / rel).is_file():
+            text = (root / rel).read_text(encoding="utf-8-sig", errors="replace")
+            known.update(s["id"] for s in parse(re.sub(r"<!--.*?-->", "", text, flags=re.S))[1])
+    # What an entry points to is checked only while pending, so later changes don't break accepted ones.
+    for d in pending:
+        where = f"line {d['line']} {d['id']}"
+        unknown = [i for i in d["affects"] if i not in known]
+        if unknown:
+            errors.append(f"{where}: affects an unknown ID: {', '.join(unknown)}")
+        if d["source"] is None:
+            continue
+        problem = source_error(root, DECISIONS, d["source"])
+        if not problem:
+            match = QUOTED.match(d["source"])
+            target = match and relative(root, root / match.group(1))
+            if not (target and target.startswith(CONTEXT + "/raw_inputs/")):
+                problem = "source must quote a file in raw_inputs/"
+        if problem:
+            errors.append(f"{where}: {problem}")
+    return pending, errors
+
+
+def print_decisions(entries):
+    """Show the decisions of a validation report, grouped by how they were made."""
+    for group, title in GROUPS:
+        found = [d for d in entries if d["group"] == group]
+        if found:
+            print(f"{title} ({len(found)}):")
+        for d in found:
+            print(f"  [{d['id']}] {d['text']}")
+            if group == "not_asked":
+                print(f"    why: {d['why']}")
+
+
 # --- JSON Schema subset --------------------------------------------------------
 
 TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
@@ -869,6 +984,8 @@ def record(root, names, message, session):
                                      "session": session, "at": now()})
             if has_statements(rel):
                 keep_baseline(root, log, rel, sha)
+            if rel == VALIDATION_REPORT:  # the digest above proves this is what the user was shown
+                log["decisions"].update({d["id"]: d["mark"] for d in json.loads(read(path)).get("decisions", [])})
             approved.append(rel)
         else:
             changed.append(rel)
@@ -1061,6 +1178,7 @@ def cmd_request(root, args):
             if unchanged:
                 print("  Run request with --full to list the unchanged ones too")
     print("\nAsk the user to reply: approve")
+    print(TERMINAL)
     return 0
 
 
@@ -1105,6 +1223,8 @@ def cmd_approve(root, args):
         if rel == PUBLISH_REPORT and (root / rel).is_file():
             report = json.loads(read(root / rel))
             question = f"Publish {report['version']} to {report['repository']}?"
+        if rel == VALIDATION_REPORT and (root / rel).is_file():
+            print_decisions(json.loads(read(root / rel)).get("decisions", []))
         if input(f"{question} [y/N] ").strip().lower() in ("y", "yes", "s", "si", "sí"):
             approved, _ = record(root, [rel], "yes (terminal)", "terminal")
             print("  approved" if approved else "  changed since it was requested; not approved")
@@ -1256,21 +1376,31 @@ def cmd_validate(root, args):
         return not findings
 
     failed = [f"{rel}: {'; '.join(result[rel]['errors']) or 'not approved by the user'}" for rel in unmet(result)]
+    decisions = []
     if add("contracts", failed):
         ok = add("policy", policy_findings(root, files))
         ok = add("data", data_findings(root, files)) and ok
+        entries, errors = pending_decisions(root, load_approvals(root))
+        ok = add("decisions", [f"{DECISIONS}: {e}" for e in errors]) and ok
         if ok:
             add("tests", test_findings(root, files))
     passed = all(c["passed"] for c in checks)
     if passed and before != {"files": manifest(files), "tests": test_manifest(root)}:
         passed = add("unchanged during tests", ["project files changed while the tests were running"])
+    if passed:
+        decisions = [{"id": d["id"], "mark": d["mark"], "text": d["text"], "why": d["why"],
+                      "group": "not_asked" if d["asked"] is False else "quoted" if d["source"] else "confirm"}
+                     for d in entries]
     write_json(root / VALIDATION_REPORT, {
-        "feature": args.feature, "passed": passed, "at": now(), "checks": checks, **before,
+        "feature": args.feature, "passed": passed, "at": now(), "checks": checks, "decisions": decisions, **before,
         "contracts": {rel: r["sha256"] for rel, r in result.items()}})
     print(f"{'PASSED' if passed else 'FAILED'}: {args.feature}")
     if passed:
+        print_decisions(decisions)
         mark_pending(root, [VALIDATION_REPORT])
-        print("Ask the user to reply approve to authorize this tested version for release.")
+        print("Ask the user to reply approve to authorize this tested version for release"
+              f"{' and accept these decisions' if decisions else ''}.")
+        print(TERMINAL)
     return 0 if passed else 1
 
 
@@ -1428,6 +1558,7 @@ def cmd_publish(root, args):
             preview(report, files)
             mark_pending(root, [PUBLISH_REPORT])
             print("Nothing was uploaded. Show the user this preview and ask them to reply: publicar, publish or publier")
+            print(TERMINAL)
             return 0
         run_git(clone, "commit", "-q", "-m", f"{config['name']} {version}", env=author)
         run_git(clone, "tag", "--no-sign", version)
@@ -1532,11 +1663,17 @@ def brief(root):
     if pending:
         lines.append("Waiting for the user's reply: " + ", ".join(
             rel + (" (reply publicar)" if rel == PUBLISH_REPORT else "") for rel in pending))
+        lines.append(TERMINAL)
     for rel in result:
         if rel.endswith(".md") and (root / rel).is_file():
             for s in agreed(root / rel):
                 if s["id"] and s["section"] == "Open questions":
                     lines.append(f"Open question [{s['id']}] {s['text']} ({s['status'] or 'no status'})")
+    entries, errors = pending_decisions(root, log)
+    if entries:
+        lines.append(f"Decisions waiting for the user: {len(entries)}")
+    if errors:
+        lines.append(f"Decisions with errors: {len(errors)}; run validate to see them")
     if opened:
         lines.append("Features in the lab: " + (", ".join(features(root)) or "none"))
     if "publish" in config or log["published"]:
@@ -1587,6 +1724,121 @@ def cmd_idea(root, args):
         print(f"Also in {IDEA}/: {', '.join(others)}")
     print("Sources are left out. Open the document itself to edit it, approve it or check where a statement came from.")
     return 0
+
+
+# --- impact --------------------------------------------------------------------------
+
+ID = re.compile(r"[A-Z]{1,6}-\d{3,}")
+OLD_DECISION = re.compile(r"- \d{4}-\d{2}-\d{2}: ")
+# "(replaced on DATE ...)", which may hold its own explanation with one level of parentheses.
+REPLACED = re.compile(r" *\((?:[^()]|\([^()]*\))*?\breplaced on \d{4}-\d{2}-\d{2}(?:[^()]|\([^()]*\))*\)")
+SHOWN = 160  # characters of a statement or decision
+
+
+def short(text):
+    return text if len(text) <= SHOWN else text[:SHOWN] + "..."
+
+
+def searched(root):
+    """{rel: text without HTML comments} for every note that may cite an ID. Lab notes count; packages don't."""
+    paths = [root / "context.md"]
+    for stage in (IDEA, CONTEXT, BUILD):
+        for base, dirs, names in os.walk(root / stage):
+            dirs[:] = [d for d in dirs if d == "_notes" or d not in SKIP]
+            paths += [Path(base) / name for name in names if name.endswith(".md")]
+    found = {p.relative_to(root).as_posix(): p for p in paths if p.is_file()}
+    found.pop(CONTEXT + "/plans/_template.md", None)
+    return {rel: re.sub(r"<!--.*?-->", "", found[rel].read_text(encoding="utf-8-sig", errors="replace"), flags=re.S)
+            for rel in sorted(found)}
+
+
+def list_items(text):
+    """Return ([[line number, "- " item with its indented lines]], [every other line])."""
+    items, rest, inside = [], [], False
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.startswith("- "):
+            items.append([number, line])
+            inside = True
+        elif inside and (not line.strip() or line[0] in " \t"):
+            items[-1][1] += "\n" + line
+        else:
+            rest.append(line)
+            inside = False
+    return items, rest
+
+
+def cmd_impact(root, args):
+    target = args.id.upper()
+    if not ID.fullmatch(target):
+        raise Problem(f"{args.id} is not an ID, such as REQ-001 or DEC-001")
+    cited = re.compile(rf"\b{target}\b")
+    texts, sourced = searched(root), [*idea_documents(root), TESTS + "/validation_rules.md"]
+    defined, mentions, uncovered = None, 0, 0
+    statements, decisions, covering, mentioning, research, other = [], [], [], [], [], []
+    # Statements are listed in the order "idea" prints their documents.
+    for rel in dict.fromkeys([*(r for r in sourced if r in texts), *texts]):
+        text = texts[rel]
+        if rel in sourced or rel == DECISIONS:
+            entries = {d["line"]: d for d in parse_decisions(text)[0]} if rel == DECISIONS else {}
+            items, rest = list_items(text)
+            for number, block in items:
+                first, entry = block.split("\n")[0].rstrip(), entries.get(number)
+                statement = STATEMENT.match(first) if rel in sourced else None
+                if entry:
+                    suffix = DECISION.fullmatch(first).group(4) or ""
+                    if entry["id"] == target:
+                        defined = defined or (rel, short(entry["text"]) + suffix)
+                    elif cited.search(block):
+                        decisions.append(f"[{entry['id']}] {short(entry['text'])}{suffix}")
+                elif statement:
+                    if statement.group(1) == target:
+                        defined = defined or (rel, short(statement.group(2)))
+                    elif cited.search(block):
+                        statements.append(f"[{statement.group(1)}] {short(statement.group(2))}")
+                elif rel == DECISIONS and OLD_DECISION.match(first) and cited.search(block):
+                    line = " ".join(part.strip() for part in block[2:].split("\n") if part.strip())
+                    found = REPLACED.search(line)
+                    decisions.append(short(REPLACED.sub("", line)) + (found.group(0) if found else ""))
+                else:
+                    rest.append(block)
+            text = "\n".join(rest)
+        covers = False
+        if rel.startswith(CONTEXT + "/plans/"):
+            lines = re.findall(r"^Covers:.*$", text, flags=re.M)
+            uncovered += not lines
+            covers = any(cited.search(line) for line in lines)
+        if not cited.search(text):
+            continue
+        if rel == CONTEXT + "/session_log.md":
+            mentions = len(cited.findall(text))
+        elif rel.startswith(CONTEXT + "/plans/"):
+            (covering if covers else mentioning).append(rel)
+        elif rel.startswith((CONTEXT + "/raw_inputs/", RESEARCH + "/")):
+            research.append(rel)
+        else:
+            other.append(rel)
+    groups = (("Statements that cite it", statements), ("Decisions", decisions), ("Plans that cover it", covering),
+              ("Plans that mention it", mentioning), ("Research and original messages", sorted(research)),
+              ("Other notes", sorted(other)))
+    used = mentions or any(lines for _, lines in groups)
+    if defined:
+        print(f"[{target}] {defined[1]}\n  Defined in: {defined[0]}")
+    else:
+        print(f"[{target}] not defined" + ("" if used else ", and nothing cites it"))
+    for title, lines in groups:
+        if lines:
+            print(f"  {title}:")
+            for line in lines:
+                print(f"    {line}")
+    if mentions:
+        print(f"  Session log: {mentions} mention{'' if mentions == 1 else 's'}")
+    note = 'Not checked: code, and ranges such as "REQ-001 to REQ-004".'
+    if uncovered:
+        one = uncovered == 1
+        note += (f" {uncovered} {'plan has' if one else 'plans have'} no Covers line, so "
+                 f"{'it' if one else 'they'} may be missing here.")
+    print(note)
+    return 0 if defined or used else 1
 
 
 # --- hooks ---------------------------------------------------------------------------
@@ -1792,7 +2044,7 @@ GATED = (RESEARCH, LAB, TESTS, OUTPUT)
 WRITES = re.compile(r"(?:^|[\s(;&|'\"])(?:rm|rmdir|del|mv|move|tee|touch|mkdir|truncate|dd|ln|install|ni|ri|rsync|"
                     r"sed\s+(?:-\S+\s+)*-i\S*|git\s+(?:checkout|restore|clean)|"
                     r"(?:set|add|clear|new|remove|move|rename)-(?:content|item)|out-file)(?=\s|$)|"
-                    r"\bwrite|unlink|rmtree|\bdump\(|\bo_(?:wronly|rdwr)\b|"
+                    r"\bwrite|unlink|rmtree|\bdump\(|\bo_(?:wronly|rdwr)\b|\bos\.(?:remove|rename|replace|rmdir)\(|"
                     # open() only when its mode writes, or is a variable that could
                     r"open\(\s*['\"][rbt]*[wax+][rwbtax+]*['\"]\s*[,)]|"
                     r"open\((?:[^()]|\([^()]*\))*?,\s*(?:mode\s*=\s*)?"
@@ -1920,7 +2172,154 @@ PLACES = {"approvals.json": APPROVALS, "contract_report.json": CONTRACT_REPORT, 
           "21_research": RESEARCH, "22_lab": LAB, "2_tests": TESTS}
 
 
+def without_saved_documents(command):
+    """The command minus the text it only saves to a document, one that nothing else in it names."""
+    def saved(m):
+        header = m.group(1)
+        document = DOCUMENT.search(header)
+        if not document:
+            return m.group()
+        name = document.group().lstrip("> \t\"'").split("/")[-1].split("\\")[-1].lower()
+        rest = command[:m.start()] + header[:document.start()] + header[document.end():] + command[m.end():]
+        return m.group() if name in rest.lower() else header
+
+    return SAVED_TEXT.sub(saved, command)
+
+
+# A part that is only Python: a heredoc the shell doesn't expand, or -c with a string it doesn't expand either.
+ONLY_PYTHON = re.compile(r"\s*(?P<exe>[\"']?)(?:[^\s\"'$`;&|<>()]*/)?(?:python(?:3(?:\.\d+)?)?|py)(?:\.exe)?(?P=exe)(?:[ \t]+-I)?"
+                         r"(?:(?:[ \t]+-)?[ \t]*<<[ \t]*(?P<quote>['\"])(?P<tag>\w+)(?P=quote)[ \t]*\n(?P<doc>.*?\n)??(?P=tag)|"
+                         r"[ \t]+-c[ \t]+(?:\"(?P<double>[^\"$`]*)\"|'(?P<single>[^'$`]*)'))\s*", re.S)
+# What such a script may import and call. Anything else leaves the part to the pattern rules.
+MODULES_READ = {name: set(allowed.split()) for name, allowed in {
+    "json": "load loads dump dumps JSONDecodeError",
+    "re": "search match fullmatch findall finditer sub subn split compile escape I M S X IGNORECASE MULTILINE DOTALL VERBOSE",
+    "sys": "argv stdin stdout stderr exit",
+    "pathlib": "Path",
+    "collections": "Counter defaultdict OrderedDict deque",
+    "datetime": "datetime date time timedelta timezone",
+    "math": "floor ceil sqrt log log2 log10 exp pow fabs isclose isnan isinf prod fsum gcd dist hypot inf nan pi e",
+}.items()}
+BUILTINS = set("open print len str repr int float bool bytes list dict set tuple frozenset sorted reversed enumerate zip "
+               "range min max sum any all abs round divmod isinstance type map filter iter next ord chr hex format hash "
+               "Exception ValueError KeyError IndexError TypeError OSError FileNotFoundError".split())
+ATTRIBUTES = set(
+    "read readline readlines read_text read_bytes write writelines write_text write_bytes flush close buffer "
+    "exists is_file is_dir glob rglob iterdir resolve stat relative_to joinpath with_suffix with_name as_posix "
+    "name stem suffix parent parents parts st_size st_mtime "
+    "strip lstrip rstrip split rsplit splitlines join startswith endswith lower upper casefold capitalize title "
+    "format find rfind index count isdigit isalpha isalnum isspace encode decode partition rpartition replace "
+    "ljust rjust zfill removeprefix removesuffix "
+    "append extend insert pop remove sort reverse copy clear get keys values items setdefault update popitem "
+    "add discard union intersection difference issubset most_common elements total "
+    "group groups groupdict start end span pattern search match fullmatch findall finditer sub subn "
+    "now today utcnow fromisoformat isoformat fromtimestamp strftime strptime date time year month day hour "
+    "minute second weekday days seconds total_seconds".split())
+
+
+def python_targets(part):
+    """The paths a part that only runs Python can write to, or None unless every one of them is certain."""
+    import ast
+    import builtins
+    match = ONLY_PYTHON.fullmatch(part)
+    if not match:
+        return None
+    try:
+        tree = ast.parse(match.group("doc") or match.group("double") or match.group("single") or "")
+    except Exception:  # noqa: BLE001 - whatever can't be parsed is not known
+        return None
+    nodes = list(ast.walk(tree))
+
+    modules, imported, stored = set(), set(), set()
+    for node in nodes:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Global, ast.Nonlocal, ast.Match)):
+            return None
+        if isinstance(node, ast.Import):
+            if any(a.asname or a.name not in MODULES_READ for a in node.names):
+                return None
+            modules |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or any(a.asname or a.name not in MODULES_READ.get(node.module, ()) for a in node.names):
+                return None
+            imported |= {a.name for a in node.names}
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            stored.add(node.id)
+        elif isinstance(node, ast.arg):
+            stored.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            stored.add(node.name)
+    callables = BUILTINS | imported
+    if stored & (callables | set(MODULES_READ) | set(dir(builtins))):  # exec = 1 wouldn't make exec safe
+        return None
+
+    def text(node):
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+    def literal_path(node):
+        """The path in Path('...'), or None."""
+        if not isinstance(node, ast.Call) or node.keywords or len(node.args) != 1:
+            return None
+        func = node.func
+        named = (isinstance(func, ast.Name) and func.id == "Path") or (isinstance(func, ast.Attribute) and func.attr == "Path")
+        return text(node.args[0]) if named else None
+
+    targets, called, of_module = [], set(), set()
+    for node in nodes:  # breadth first: a call comes before its func, an attribute before its value
+        if isinstance(node, ast.Call):
+            func, args = node.func, node.args
+            keywords = {k.arg: k.value for k in node.keywords}
+            plain = None not in keywords and not any(isinstance(a, ast.Starred) for a in args)
+            called.add(func)
+            if isinstance(func, ast.Name):
+                if func.id not in callables:
+                    return None
+                if func.id == "open":
+                    if not plain or len(args) > 4 or set(keywords) - {"file", "mode", "encoding", "errors", "newline"}:
+                        return None
+                    mode = args[1] if len(args) > 1 else keywords.get("mode")
+                    mode = "r" if mode is None else text(mode)
+                    if mode is None:
+                        return None
+                    if set(mode) & set("wax+"):
+                        targets.append(text(args[0] if args else keywords.get("file")))
+            elif not isinstance(func, ast.Attribute):
+                return None
+            elif func.attr in ("write_text", "write_bytes"):
+                targets.append(literal_path(func.value))
+            # Path has replace(target) and copy(target), which write; str.replace takes two and list.copy none
+            elif func.attr == "replace" and (not plain or len(args) < 2):
+                return None
+            elif func.attr == "copy" and (args or keywords):
+                return None
+        elif isinstance(node, ast.Attribute):
+            if not isinstance(node.ctx, ast.Load):
+                return None
+            # these write, or not, depending on how they are called, so they can't be passed around
+            if node.attr in ("write_text", "write_bytes", "replace", "copy") and node not in called:
+                return None
+            if isinstance(node.value, ast.Name) and node.value.id in modules:
+                if node.attr not in MODULES_READ[node.value.id]:
+                    return None
+                of_module.add(node.value)
+            elif node.attr not in ATTRIBUTES:
+                return None
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in modules:
+                if node not in of_module:
+                    return None
+            elif node.id == "open":
+                if node not in called:
+                    return None
+            elif node.id not in callables | stored:
+                return None
+    if any(target is None or target.startswith("~") for target in targets):
+        return None
+    return targets
+
+
 def blocked_command(command, cwd, visited):
+    # backslashes become slashes below, which would change the Python code; a pipe may run what it prints
+    unsure = "\\" in command or "|" in command
     command = SAVED_TEXT.sub(lambda m: m.group(1) if DOCUMENT.search(m.group(1)) else m.group(0), command)
     command = re.sub(r"\d?>\s*(?:/dev/null|\$null|&\d)", "", re.sub(r"\\(?![\"'])", "/", command))
     reach, values = Reach(command, cwd, visited), {}
@@ -1929,6 +2328,7 @@ def blocked_command(command, cwd, visited):
         return blocked_path(rel, bool(load_approvals(root)["gate_opened"]))
 
     for part in split_command(command):
+        code = part  # a quoted heredoc is not expanded
         part = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: values.get(m.group(1) or m.group(2), m.group()), part)
         for variable, value, rest in ASSIGNED.findall(part):
             values.pop(variable, None)
@@ -1937,6 +2337,14 @@ def blocked_command(command, cwd, visited):
         cd = CD.match(part)
         if cd:
             reach.move(cd)
+            continue
+        targets = None if unsure else python_targets(code)
+        if targets is not None:
+            for target in targets:
+                for root, rel in reach.resolve(target):
+                    reason = judge(root, rel)
+                    if reason:
+                        return reason
             continue
         if COPIES.match(part) and "\n" not in part:
             part = part.split()[-1]
@@ -1972,9 +2380,10 @@ def on_pre_tool(data, session):
     if tool in ("Bash", "PowerShell"):
         command = tool_input.get("command") or ""
         root = find_root(data.get("cwd") or ".") or session.active()
-        if re.search(r"\bworkspace\.py\b[^|;&\n]*\s(?:approve|hook)\b", command):
+        run = without_saved_documents(command)
+        if re.search(r"\bworkspace\.py\b[^|;&\n]*\s(?:approve|hook)\b", run):
             return deny("only the user approves. Run request, then ask them to reply approve")
-        if root and LAUNCHES_CLAUDE.search(command.replace("\\", "/")) and re.search(r"\b(?:approu?v|aprob|aprueb|publi(?:sh|car|er)\b)", command, re.I):
+        if root and LAUNCHES_CLAUDE.search(run.replace("\\", "/")) and re.search(r"\b(?:approu?v|aprob|aprueb|publi(?:sh|car|er)\b)", run, re.I):
             return deny("an approval must come from the user's own message")
         reason = blocked_command(command, data.get("cwd") or ".", session.projects())
         return deny(reason) if reason else {}
@@ -2026,6 +2435,7 @@ def main():
     for name in ("validate", "promote"):
         sub.add_parser(name).add_argument("feature")
     sub.add_parser("publish").add_argument("version")
+    sub.add_parser("impact").add_argument("id")
     for name in ("status", "contracts", "approve", "unlock", "hook"):
         sub.add_parser(name)
     args = parser.parse_args()
@@ -2039,7 +2449,7 @@ def main():
             raise Problem("no workspace project here; use --project DIR")
         return {"add": cmd_add, "status": cmd_status, "contracts": cmd_contracts, "request": cmd_request,
                 "idea": cmd_idea, "approve": cmd_approve, "unlock": cmd_unlock, "validate": cmd_validate,
-                "promote": cmd_promote, "publish": cmd_publish}[args.command](root, args)
+                "promote": cmd_promote, "publish": cmd_publish, "impact": cmd_impact}[args.command](root, args)
     except Problem as e:
         print(f"Error: {e}")
         return 1

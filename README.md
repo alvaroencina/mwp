@@ -2,15 +2,16 @@
 
 **Español** · [English](README.en.md) · [Français](README.fr.md)
 
-Un skill de [Claude Code](https://claude.com/claude-code) para organizar proyectos en espacios de trabajo. Las carpetas guardan el contexto compartido, así que cualquier modelo, en cualquier sesión, puede retomar donde quedó el anterior y mantener la misma dirección.
+Espacios de trabajo para proyectos hechos con modelos de IA. Las carpetas guardan el contexto compartido, así que cualquier modelo, en cualquier sesión, puede retomar donde quedó el anterior y mantener la misma dirección. Se instala como skill de [Claude Code](https://claude.com/claude-code), que agrega protecciones automáticas; sin él quedan el script y las reglas escritas.
 
 - **Primero la idea.** Tú y el modelo escriben qué van a construir, y tú lo apruebas, antes de empezar a investigar o programar.
 - **Contratos con fuentes.** Cada afirmación de los documentos de la idea necesita una fuente: una cita exacta de tu material, o tú. Lo comprueba un script; ningún modelo participa en el veredicto.
-- **Aprobaciones tuyas.** Respondes `approve` o `aprobado`, y un hook lo registra a partir de tu propio mensaje, ligado a esa versión exacta. Cualquier cambio posterior la anula.
-- **Documentos al día.** Los hooks le recuerdan al modelo que proponga una actualización cuando lo que pides, o un archivo modificado, afecta el alcance, la arquitectura o la seguridad.
+- **Aprobaciones tuyas.** En Claude Code respondes `approve` o `aprobado`, y un hook lo registra a partir de tu propio mensaje, ligado a esa versión exacta. Cualquier cambio posterior la anula.
+- **Decisiones con autor.** Queda anotado quién decidió qué y por qué, y antes de aprobar ves lo que el modelo decidió sin consultarte.
+- **Documentos al día.** En Claude Code, los hooks le recuerdan al modelo que proponga una actualización cuando lo que pides, o un archivo modificado, afecta el alcance, la arquitectura o la seguridad.
 - **El trabajo es privado; el producto se comparte.** El workspace va en un repositorio privado. `publish` lleva solo las versiones aprobadas a otro repositorio, con su propio historial.
 - **Seguridad a la medida del proyecto.** Seis preguntas deciden si no hace falta un documento de seguridad, si basta con uno breve o si se necesitan un modelo de amenazas y una política.
-- **Opus planifica y revisa, Sonnet construye.** Opus investiga y define cada bloque de trabajo por escrito, un subagente Sonnet lo construye y Opus comprueba el resultado antes de pedirte aprobación. Así el modelo más caro se usa donde más aporta.
+- **Uno planifica y revisa, otro construye.** El planificador define cada bloque de trabajo por escrito, el constructor lo construye con ese plan y el planificador comprueba el resultado antes de pedirte aprobación. Tú eliges los modelos, y puede ser el mismo para ambos; en Claude Code, por ejemplo, Opus planifica y un subagente Sonnet construye. Así el modelo más caro se usa donde más aporta.
 - **Guardar todo, cargar poco.** No se borra nada del historial, pero cada sesión lee solo lo vigente y lo pendiente. Va más atrás cuando tú o la tarea lo necesitan. `status` estima cuántos tokens cuesta retomar.
 
 Se basa en la Metodología de Contexto Interpretable (Interpretable Context Methodology) de Jake Van Clief y David McDermott. El clásico sistema de archivos y carpetas. Básicamente, archivos y carpetas que guían al modelo y lo mantienen actualizado, junto con algunas mejoras que le he puesto basadas en mi trabajo con el modelo. Consulta los [créditos](#créditos).
@@ -51,14 +52,34 @@ Al pedir tu aprobación, `request` muestra la oración completa de cada cita, co
 
 Cada etapa tiene un contrato breve que dice qué leer, qué no cargar y cómo se verifica el resultado. Cada bloque de trabajo parte de un plan con los archivos exactos, lo que queda fuera y las pruebas que demuestran que está terminado.
 
+### Registro de decisiones
+
+Lo que cambia el alcance, el diseño o el comportamiento, o cuesta revertir, se anota en `stages/10_context/decisions.md`:
+
+```
+- [DEC-014] 2026-12-30: las baterías se guardan en un archivo aparte
+  - by: Sonnet, not asked
+  - why: el archivo principal ya era muy largo
+  - rejected: dejarlas en el archivo principal
+  - affects: REQ-087
+```
+
+`by` es `user` (lo definiste tú), `<modelo>, asked` (lo propuso el modelo y aceptaste) o `<modelo>, not asked` (lo decidió solo). `validate` te muestra las decisiones `not asked` pendientes, con su motivo, y tu `approve` las acepta junto con la versión. También muestra, para que las confirmes, las que se te atribuyen (`user` o `asked`) sin una cita tuya. Si quieres cambiar una, no apruebes todavía. Las líneas antiguas sin identificador siguen siendo válidas.
+
+### Ver qué afecta un cambio
+
+Antes de cambiar un requisito, `python workspace.py impact REQ-004` muestra dónde se define y quién lo cita: otros requisitos, decisiones, planes, investigación y mensajes originales. Solo lee. No revisa el código ni detecta rangos como «REQ-001 to REQ-004», y los planes sin línea `Covers:` pueden faltar en el resultado.
+
 ## Requisitos
 
 - Python 3, solo con la biblioteca estándar. Probado con Python 3.14 en Windows 11; todavía no en macOS ni Linux.
 - En Windows, Git Bash, que viene con [Git for Windows](https://git-scm.com/downloads/win). Los hooks lo necesitan.
 - Git, solo para `publish`.
-- Claude Code, para el skill y sus hooks. En otras herramientas, las comprobaciones funcionan desde la terminal, pero los hooks no se ejecutan.
+- Claude Code, para el skill y sus hooks. Sin él, el script funciona desde la terminal, pero no hay hooks. No se ha probado con ninguna otra herramienta.
 
 ## Instalación
+
+Para Claude Code:
 
 ```
 git clone https://github.com/alvaroencina/workspace.git ~/.claude/skills/workspace
@@ -76,7 +97,7 @@ Los hooks son globales para que también funcionen cuando una sesión empieza en
 git -C ~/.claude/skills/workspace pull
 ```
 
-Los proyectos que ya tienes conservan su copia de `workspace.py`. Para que usen la nueva, cópiala tú desde `scripts/workspace.py`; las aprobaciones se mantienen.
+Los proyectos que ya tienes conservan su copia de `workspace.py` y su `AGENTS.md`. Para usar los comandos nuevos, como `impact`, copia tú el script desde `scripts/workspace.py`; las aprobaciones se mantienen y las decisiones antiguas no necesitan cambios.
 
 Desde la versión 2.8 ya no se reconocen los nombres antiguos: `mwp.json`, `mwp.py`, `.mwp-delete` y `stages/20_stages/`. Antes de actualizar, cámbialos por `workspace.json`, `workspace.py`, `.workspace-delete` y `stages/20_build/`, y corrige las rutas que los mencionan. Los documentos que cambien de nombre, de ruta o de texto se aprueban de nuevo. La versión 2.7 todavía lee ambos nombres.
 
@@ -90,13 +111,27 @@ En Claude Code:
 
 1. **Construye la idea.** El modelo hace una pregunta a la vez y completa `stages/00_idea/`.
 2. **Apruébala.** Responde `approve` o `aprobado` cuando un documento esté listo. «Se ve bien» no cuenta. Las etapas de investigación, laboratorio, validación y salida se abren cuando todos los documentos de la idea están aprobados.
-3. **Investiga y luego construye.** Cada funcionalidad tiene su propia carpeta en el laboratorio. Cada bloque de trabajo parte de un plan escrito por Opus, y lo construye Sonnet.
-4. **Valida e instala.** El script comprueba los contratos, la política, los datos y las pruebas. Si todo pasa, tu `approve` autoriza esa versión exacta. Al instalarla en `30_output/`, la anterior queda archivada.
+3. **Investiga y luego construye.** Cada funcionalidad tiene su propia carpeta en el laboratorio. Cada bloque de trabajo parte de un plan escrito por el planificador, y lo construye el constructor.
+4. **Valida e instala.** El script comprueba los contratos, las decisiones, la política, los datos y las pruebas. Si todo pasa, tu `approve` autoriza esa versión exacta y acepta las decisiones que te muestra. Al instalarla en `30_output/`, la anterior queda archivada.
 5. **Publica, si quieres.** Ver la sección siguiente.
 
 Para retomar más adelante, abre una sesión en el proyecto. El modelo recibe un resumen breve con la fase, las preguntas abiertas y el próximo paso.
 
-Los documentos de la idea crecen, y buena parte son fuentes. Por eso el modelo retoma con `workspace.py idea`, que los muestra sin ellas, y abre el documento completo solo para editarlo o comprobar algo. Todas las decisiones quedan con su fecha en `decisions.md`, que no se lee al empezar.
+Los documentos de la idea crecen, y buena parte son fuentes. Por eso el modelo retoma con `workspace.py idea`, que los muestra sin ellas, y abre el documento completo solo para editarlo o comprobar algo. Las decisiones anotadas quedan con su fecha en `decisions.md`, que no se lee al empezar.
+
+### Desde una terminal
+
+El script también funciona sin Claude Code. Clona el repositorio donde quieras y crea el proyecto (en Windows, usa `py` en lugar de `python`):
+
+```
+python workspace/scripts/workspace.py init mi-proyecto --name "Mi proyecto"
+```
+
+Pide a tu modelo que lea `AGENTS.md` en el proyecto y `SKILL.md` en el repositorio, y construyan la idea. Desde la carpeta del proyecto, los comandos son los mismos, y para aprobar ejecutas tú:
+
+```
+python workspace.py approve
+```
 
 ### Traer un proyecto que ya existe
 
@@ -140,7 +175,7 @@ Author:      tu-usuario <tu-usuario@users.noreply.github.com>, visible in the co
 Warning: there is no LICENSE at the top of the output
 ```
 
-Cuando respondes `publicar`, se sube un solo commit con el tag `v1.0`. Si algo cambió desde la vista previa, verás una nueva en vez de publicar. Aprobar un documento o una versión nunca publica.
+Cuando respondes `publicar`, se sube un solo commit con el tag `v1.0`. Si algo cambió desde la vista previa, verás una nueva en vez de publicar. Responder `approve` en el chat nunca publica. Sin hooks, `python workspace.py approve` pregunta en tu terminal por cada cosa pendiente, publicación incluida; después se repite `publish`.
 
 Si en una misma sesión esperan respuesta varios proyectos, nombra la carpeta: `approve mi-proyecto` o `publicar mi-proyecto`.
 
@@ -156,12 +191,23 @@ Eliges el nivel con el modelo mientras construyen la idea, y lo apruebas como cu
 | `baseline` | Se cumple cualquiera de esas condiciones | Un documento de diseño seguro |
 | `elevated` | Datos personales expuestos, uso regulado o financiero, o un LLM que puede actuar | Diseño seguro, modelo de amenazas y una política que el script comprueba |
 
+## Qué es automático
+
+| | En Claude Code | Sin Claude Code |
+|---|---|---|
+| Aprobar | Respondes `approve` en el chat y un hook lo registra | Ejecutas `python workspace.py approve` en tu terminal |
+| Que el modelo no apruebe por ti | Los hooks bloquean que ejecute `approve` | Regla escrita |
+| Archivos protegidos (aprobaciones, informes, script, salida) y etapas sin abrir | Los hooks bloquean los cambios | Regla escrita |
+| Recordar actualizar documentos y el registro de sesiones | Los hooks se lo recuerdan al modelo | Regla escrita |
+| Comprobar fuentes, decisiones y pruebas | El script, al ejecutar sus comandos | El script, igual |
+| Publicar | Vista previa; confirmas con `publicar` | Vista previa; confirmas con `approve` en tu terminal |
+
 ## Estructura del proyecto
 
 ```
 <proyecto>/
-├── .claude/settings.json     mantiene las sesiones en segundo plano en esta carpeta
-├── AGENTS.md, CLAUDE.md      identidad y cómo retomar
+├── .claude/settings.json     solo Claude Code: mantiene las sesiones en segundo plano en esta carpeta
+├── AGENTS.md, CLAUDE.md      identidad y cómo retomar (CLAUDE.md, solo Claude Code)
 ├── context.md                fase actual, decisiones vigentes, próximos pasos
 ├── workspace.json            pruebas, nivel de seguridad, disparadores, destino de publicación
 ├── workspace.py              el script de comprobación
@@ -173,7 +219,7 @@ Eliges el nivel con el modelo mientras construyen la idea, y lo apruebas como cu
     └── 90_archive/           versiones aprobadas anteriores
 ```
 
-Cada proyecto recibe su propia copia de `workspace.py`, así que las comprobaciones no dependen del skill una vez creado el proyecto. Solo lo necesitas para agregar documentos opcionales. Fuera de Claude Code, ejecuta `python workspace.py status` para ver en qué está el proyecto y `python workspace.py approve` para aprobar desde una terminal.
+Cada proyecto recibe su propia copia de `workspace.py`, así que las comprobaciones no dependen del skill una vez creado el proyecto. Solo lo necesitas para agregar documentos opcionales.
 
 La especificación completa está en [`SKILL.md`](SKILL.md). Las guías están en `references/`: [niveles de seguridad](references/security.md), [traer un proyecto existente](references/adopt.md) y [prueba de arranque en frío](references/cold-start.md). Todo eso está en inglés.
 
@@ -186,7 +232,9 @@ La especificación completa está en [`SKILL.md`](SKILL.md). Las guías están e
 - Antes de publicar se buscan secretos, pero solo con formatos de clave comunes. El script tampoco puede saber si un repositorio es público o privado.
 - El registro de aprobaciones protege contra errores del modelo, no contra una falsificación deliberada.
 - Trabaja con una sola sesión a la vez en cada proyecto. Claude Code puede darle a cada sesión en segundo plano su propia copia (un worktree), y el contexto nuevo se quedaría ahí. Los proyectos nuevos lo desactivan, así que dos sesiones simultáneas podrían pisarse los cambios. Claude Code lee ese ajuste de la carpeta donde abres la sesión: si trabajas en segundo plano, ábrela dentro del proyecto o agrega el ajuste a la carpeta superior.
-- Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten, y uno inofensivo que mencione un comando bloqueado puede quedar detenido. Tampoco ven lo que hace por dentro un script que el modelo ejecuta.
+- Un modelo puede no declarar una decisión, y el revisor puede no verla. El script comprueba que los campos existan, no que el motivo sea cierto ni quién decidió de verdad.
+- No se ha probado con ninguna otra herramienta que Claude Code. Sin sus hooks, solo una regla escrita impide que un modelo con una terminal interactiva ejecute `approve`.
+- Los hooks reconocen los comandos de terminal por su texto. Uno poco común puede pasar sin que lo detecten. Ahora hay menos falsas alarmas (guardar un documento que menciona el comando de aprobar, o un script de Python que lee un archivo protegido y escribe en otra ruta literal, ya no se bloquean), pero ante la duda siguen bloqueando. Tampoco ven todo lo que hace por dentro un script que el modelo ejecuta.
 - La guía para traer un proyecto se ensayó con uno pequeño, hasta antes de las aprobaciones. Todavía no se ha usado de principio a fin.
 
 ## Pruebas
